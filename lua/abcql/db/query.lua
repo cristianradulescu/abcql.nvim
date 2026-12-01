@@ -135,19 +135,6 @@ local function use_treesitter()
   return not ok or type(config.query) ~= "table" or config.query.treesitter ~= false
 end
 
--- LSP-only: removed when the language server moves to Go (M3). Queries are split by the backend.
---- Split a buffer into statements with the Lua scanner, honouring the `query.treesitter` setting.
---- @param bufnr number|nil
---- @return abcql.Statement[]
-function Query.get_statements(bufnr)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-  if use_treesitter() then
-    return Statements.split_buffer(bufnr)
-  end
-  local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
-  return Statements.scan(text)
-end
-
 --- An analysis request for a whole buffer: tree-sitter's statements when it parses the buffer
 --- cleanly (and `query.treesitter` allows it), else the text for the backend to split.
 --- @param bufnr number
@@ -513,9 +500,10 @@ function Query.after_schema_change(stmt, datasource)
     return
   end
 
+  -- The schema cache lives in the datasource's language server; without one there is none to reload.
   local LSP = require("abcql.lsp")
-  if LSP.has_schema(datasource.name) then
-    LSP.refresh_schema(datasource.name, datasource.adapter, function() end)
+  if LSP.get_client_id(datasource.name) then
+    LSP.refresh_schema(datasource.name, function() end)
   end
 
   local ok, Tree = pcall(require, "abcql.ui.tree")
@@ -557,23 +545,54 @@ local function run_in_current_buffer(sql, stmt, mark)
   end)
 end
 
+--- The analysed statement under (or, on a blank line, after) a line of a buffer.
+--- @param bufnr number
+--- @param line number 1-indexed
+--- @param col number 0-based byte column
+--- @return abcql.AnalyzedStatement|nil stmt
+--- @return boolean ok false when the analysis failed (and was reported)
+local function statement_at(bufnr, line, col)
+  local request = buffer_request(bufnr)
+  request.cursor = { line = line, col = col }
+  request.auto_limit = expected_limit(bufnr)
+  local analysis = analyze_for_run(request)
+  if not analysis then
+    return nil, false
+  end
+  return analysis.statements[analysis.cursor_index or 0], true
+end
+
 --- Execute the SQL statement located at the current cursor position
 function Query.execute_query_at_cursor()
   local bufnr = vim.api.nvim_get_current_buf()
   local cursor = vim.api.nvim_win_get_cursor(0)
-  local request = buffer_request(bufnr)
-  request.cursor = { line = cursor[1], col = cursor[2] }
-  request.auto_limit = expected_limit(bufnr)
-  local analysis = analyze_for_run(request)
-  if not analysis then
+  local stmt, ok = statement_at(bufnr, cursor[1], cursor[2])
+  if not ok then
     return
   end
-  local stmt = analysis.statements[analysis.cursor_index or 0]
   run_in_current_buffer(
     stmt and stmt.text or "",
     stmt,
     stmt and { bufnr = bufnr, start_line = stmt.start_line, end_line = stmt.end_line }
   )
+end
+
+--- Run the statement on a line of a buffer with a known datasource (the language server's
+--- "run this statement" code action).
+--- @param bufnr number
+--- @param line number 1-indexed
+--- @param datasource Datasource
+function Query.execute_at_line(bufnr, line, datasource)
+  local stmt, ok = statement_at(bufnr, line, 0)
+  if not ok then
+    return
+  end
+  if not stmt then
+    vim.notify("abcql: no query at line " .. line, vim.log.levels.WARN)
+    return
+  end
+  local mark = { bufnr = bufnr, start_line = stmt.start_line, end_line = stmt.end_line }
+  Query.run(stmt.text, datasource, { mark = mark, bufnr = bufnr, analysis = stmt })
 end
 
 --- Run statements as one batch on a single backend connection, so session state

@@ -123,7 +123,7 @@ func TestRunVersionJSON(t *testing.T) {
 	if info.Version != version {
 		t.Fatalf("version = %q, want %q", info.Version, version)
 	}
-	want := []string{"alpha", "exec", "serve", "version", "zeta"}
+	want := []string{"alpha", "exec", "lsp", "serve", "version", "zeta"}
 	if strings.Join(info.Commands, ",") != strings.Join(want, ",") {
 		t.Fatalf("commands = %v, want %v", info.Commands, want)
 	}

@@ -7,6 +7,12 @@ local M = {}
 --- How long (ms) an analysis may take before it is reported as an error
 M.TIMEOUT_MS = 2000
 
+---@class abcql.DangerousStatement
+---@field keyword "UPDATE"|"DELETE"|"TRUNCATE"
+---@field table string|nil Target table, when it could be determined
+---@field pos number 1-indexed byte offset of the keyword in the statement
+---@field message string Human-readable explanation
+
 ---@class abcql.AnalyzedStatement : abcql.Statement
 ---@field first_keyword string|nil Uppercased first keyword (leading comments skipped)
 ---@field is_write boolean Anything but a plain read (SELECT, SHOW, DESCRIBE, ...)

@@ -396,6 +396,12 @@ echo '{"engine":"sqlite","database":"/path/to/app.db","op":"columns","target":{"
 `qualified` is the name quoted for the engine (`` `db`.`table` `` for MySQL, `"main"."t"` for
 SQLite).
 
+`abcql-backend lsp` is the SQL language server (LSP over stdio, see
+[SQL Language Features](#sql-language-features-built-in-lsp)). It reads its connection from the
+file named by `ABCQL_CONNECTION_FILE` (an `exec`-style request without `sql`), which it deletes
+while answering `initialize`. Besides the standard requests it answers `abcql/refreshSchema`,
+`abcql/schemaStatus` and `abcql/follow`, and pushes `abcql/schemaLoaded`.
+
 `bin/abcql-backend version` prints `abcql-backend X.Y.Z`; `version --json` prints
 `{"version": "X.Y.Z", "commands": [...]}`, the subcommands this binary has. abcql.nvim runs it once
 per Neovim session and refuses to use a binary from another release (`abcql-backend is <x>,
@@ -642,11 +648,15 @@ It validates:
 
 ### SQL Language Features (built-in LSP)
 
-`abcql.nvim` registers an in-process language server with Neovim's built-in LSP client as soon as a
-datasource is attached to a buffer, so the usual LSP mappings and plugins (blink/cmp, `K`, `gO`,
-code actions, symbol pickers) work in SQL files without any external server. Context is derived
-from the statement under the cursor, so multi-line SELECT lists, aliases declared after the cursor
-and files with many statements all behave.
+As soon as a datasource is attached to a buffer, `abcql.nvim` starts its SQL language server,
+`abcql-backend lsp` (part of the backend binary, nothing else to install), with Neovim's built-in
+LSP client, so the usual LSP mappings and plugins (blink/cmp, `K`, `gO`, code actions, symbol
+pickers) work in SQL files. It runs as a separate process, one per datasource, shared by every
+buffer attached to it: schema loading, completion and diagnostics never block the editor, and it
+shows up in `:LspInfo` / `:checkhealth vim.lsp` as `abcql-lsp`. The connection password is handed
+to it in a private file it deletes on startup, never in LSP messages, so it stays out of the LSP
+log. Context is derived from the statement under the cursor, so multi-line SELECT lists, aliases
+declared after the cursor and files with many statements all behave.
 
 | Feature | What you get |
 |---|---|
@@ -659,9 +669,11 @@ and files with many statements all behave.
 | Code actions | Run this statement, browse the table under the cursor, expand `SELECT *` to the column list, insert an INSERT template for the table under the cursor |
 | Diagnostics | Tables that do not exist in the datasource are flagged as warnings (CTE names and `CREATE` statements are ignored), as are UPDATE/DELETE without WHERE and TRUNCATE (see `query.lint_dangerous`) |
 
-The schema is loaded once per datasource with one query per database and shared by every buffer
-attached to it; `:AbcqlSchemaRefresh` reloads it, and a successful `CREATE`/`ALTER`/`DROP`/`RENAME`
-run through abcql reloads it automatically. Table lookups are case-insensitive.
+The schema is loaded in the background when the server starts and shared by every buffer attached
+to the datasource; until it is loaded, completion offers keywords only. `:AbcqlSchemaRefresh`
+reloads it (or starts the server when it isn't running), and a successful
+`CREATE`/`ALTER`/`DROP`/`RENAME` run through abcql reloads it automatically. A load that fails, or
+fails for some databases, is reported once. Table lookups are case-insensitive.
 
 #### LSP Commands
 

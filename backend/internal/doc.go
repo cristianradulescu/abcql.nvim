@@ -6,6 +6,8 @@
 //
 //	internal/sqltext   SQL text analysis: splitting, classification, lint, auto-LIMIT (M1)
 //	internal/dialect   per-engine introspection SQL, escaping, qualified names (M2)
+//	internal/sqlcontext  the completion context at a cursor: clause, aliases, joins (M3)
+//	internal/lsp       the SQL language server: protocol, schema cache, features (M3)
 //
 // Packages here never read stdin or write stdout. package main parses the
 // command line, decodes the JSON request, calls into these packages and

@@ -2,7 +2,7 @@
 
 --- An engine adapter: which engine a datasource uses and how to build its connection request.
 --- Engine knowledge (introspection SQL, quoting) lives in the backend (backend/internal/dialect);
---- `escape_identifier`/`escape_value` stay here only until their last callers move (M3, M4).
+--- `escape_identifier`/`escape_value` stay here only until their last callers (the exports) move (M4).
 ---@class abcql.db.adapter.Adapter
 ---@field config {}
 ---@field ENGINE string|nil Engine identifier sent to abcql-backend (e.g. "mysql"); defaults to "mysql" if unset

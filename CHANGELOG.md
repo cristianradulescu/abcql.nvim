@@ -23,8 +23,23 @@ breaking change.
   run `make build`, instead of failing in whatever way the mismatch causes. The check runs once
   per Neovim session, so restart after rebuilding. `abcql-backend version --json` reports the
   version and the subcommands the binary has.
+- The SQL language server now runs as a separate process, `abcql-backend lsp` (one per
+  datasource), instead of inside Neovim: loading the schema, completion and diagnostics no longer
+  run on the editor's main thread, so typing in large SQL files no longer stalls on diagnostics.
+  It shows up in `:LspInfo` and `:checkhealth vim.lsp`. The connection password reaches it through
+  a private file it deletes on startup, never through LSP messages, so it stays out of the LSP log.
+  Statement boundaries for completion and diagnostics now come from the backend's scanner rather
+  than tree-sitter (running queries still uses tree-sitter when it is installed).
+- `:AbcqlSchemaRefresh` keeps the previous schema for completion while it reloads, and starts the
+  language server when the buffer has none. A failed or partial schema load is reported once.
 
 ### Fixed
+
+- Completion, hover and code actions on a line holding several statements use the statement under
+  the cursor instead of the first one on the line, and the text after a `;` no longer counts as
+  part of the statement before it. "Expand `*`" rewrites the `*` of that statement.
+- The `JOIN` snippet's editable alias no longer replaces `alias.` inside a longer name in the
+  join condition (for example the alias `e` inside `de.emp_no`).
 
 - An `INSERT`/`UPDATE`/`DELETE`/`REPLACE` that starts with a comment (for example a selection
   `-- fix` + `UPDATE ...`) reports its affected-row count: the backend didn't skip leading

@@ -11,7 +11,8 @@
 // order on one connection and answers with a "results" array.
 //
 // "abcql-backend serve" keeps one connection open for a whole session; see
-// session.go.
+// session.go. "abcql-backend lsp" is the SQL language server (LSP over
+// stdio); see lsp.go.
 //
 // Other one-shot commands are registered in the commands map: each reads one
 // JSON request from stdin and writes one JSON object to stdout, {"error": ...}
@@ -40,7 +41,7 @@ type command func(raw json.RawMessage) (any, error)
 var commands = map[string]command{}
 
 // builtinCommands are dispatched explicitly by run, outside the registry.
-var builtinCommands = []string{"exec", "serve", "version"}
+var builtinCommands = []string{"exec", "lsp", "serve", "version"}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -60,6 +61,8 @@ func run(args []string, in io.Reader, out, errOut io.Writer) int {
 		return runExec(in, out)
 	case "serve":
 		return runServe(in, out, openSession)
+	case "lsp":
+		return runLSP(in, out)
 	}
 
 	if cmd, ok := commands[args[0]]; ok {

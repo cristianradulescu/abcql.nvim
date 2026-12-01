@@ -1,171 +1,86 @@
-local Cache = require("abcql.lsp.cache")
+-- The foreign keys and their SQL come from the language server (abcql/follow, tested in
+-- backend/internal/lsp/follow_test.go); this checks what Lua does with them.
 local Follow = require("abcql.db.follow")
 
 describe("Follow", function()
-  local cache, datasource
+  local datasource, LSP, original_request, requests, response
+
+  local target = {
+    label = "orders.customer_id → Customers.id",
+    database = "shop",
+    table = "orders",
+    ref_database = "shop",
+    ref_table = "Customers",
+    columns = { "customer_id" },
+    ref_columns = { "id" },
+    col_indices = { 1 },
+    sql = "SELECT * FROM `Customers` WHERE `id` = 42",
+  }
 
   before_each(function()
-    cache = Cache.new()
-    cache.caches["dev"] = {
-      databases = { "shop", "other" },
-      tables = { shop = { "Customers", "orders", "order_items", "invoices" }, other = { "orders" } },
-      columns = {
-        ["shop.Customers"] = { { name = "id", type = "int unsigned" }, { name = "code", type = "varchar(10)" } },
-        ["shop.orders"] = { { name = "id", type = "int" }, { name = "customer_id", type = "int unsigned" } },
-        ["shop.order_items"] = {
-          { name = "order_id", type = "int" },
-          { name = "line", type = "int" },
-          { name = "customer_code", type = "varchar(10)" },
-        },
-        ["shop.invoices"] = {
-          { name = "order_id", type = "int" },
-          { name = "line", type = "int" },
-          { name = "customer_id", type = "int unsigned" },
-        },
-        ["other.orders"] = { { name = "id", type = "int" } },
-      },
-      constraints = {
-        ["shop.orders"] = {
-          primary_key = { "id" },
-          foreign_keys = {
-            { column = "customer_id", ref_table = "customers", ref_column = "id", constraint = "fk_cust" },
-          },
-        },
-        ["shop.order_items"] = {
-          primary_key = { "order_id", "line" },
-          foreign_keys = {
-            { column = "order_id", ref_table = "orders", ref_column = "id", constraint = "fk_order" },
-            { column = "customer_code", ref_table = "Customers", ref_column = "code", constraint = "fk_code" },
-          },
-        },
-        ["shop.invoices"] = {
-          primary_key = {},
-          foreign_keys = {
-            { column = "order_id", ref_table = "order_items", ref_column = "order_id", constraint = "fk_item" },
-            { column = "line", ref_table = "order_items", ref_column = "line", constraint = "fk_item" },
-            { column = "customer_id", ref_table = "Customers", ref_column = "id", constraint = "fk_inv_cust" },
-          },
-        },
-      },
-      metadata = { loaded_at = 0 },
-    }
-    datasource = {
-      name = "dev",
-      adapter = {
-        config = { database = "shop" },
-        escape_identifier = function(_, name)
-          return "`" .. name .. "`"
-        end,
-        escape_value = function(_, value)
-          return value:gsub("'", "''")
-        end,
-      },
-    }
+    datasource = { name = "dev", adapter = { config = { database = "shop" } } }
+    LSP = require("abcql.lsp")
+    original_request = LSP.request
+    requests = {}
+    response = { err = nil, result = { schema_status = "loaded", targets = { target } } }
+    LSP.request = function(name, method, params, callback)
+      table.insert(requests, { name = name, method = method, params = params })
+      callback(response.err, response.result)
+    end
+  end)
+
+  after_each(function()
+    LSP.request = original_request
   end)
 
   describe("targets", function()
-    it("finds the foreign key of a column of a queried table", function()
-      local targets =
-        Follow.targets(cache, "dev", "shop", "SELECT * FROM orders WHERE id > 3", { "id", "customer_id" }, 2)
-      assert.are.equal(1, #targets)
+    it("asks the datasource's server about the cell, with a 0-based column", function()
+      local got
+      local results = { headers = { "id", "customer_id" }, rows = { { "7", "42" } } }
+      Follow.targets(datasource, "shop", "SELECT * FROM orders", results, 1, 2, function(t)
+        got = t
+      end)
       assert.are.same({
-        database = "shop",
-        table = "orders",
-        ref_database = "shop",
-        ref_table = "Customers",
-        columns = { "customer_id" },
-        ref_columns = { "id" },
-        col_indices = { 2 },
-      }, targets[1])
+        name = "dev",
+        method = "abcql/follow",
+        params = {
+          query = "SELECT * FROM orders",
+          database = "shop",
+          headers = { "id", "customer_id" },
+          column = 1,
+          row = { "7", "42" },
+        },
+      }, requests[1])
+      assert.are.same({ target }, got)
     end)
 
-    it("finds nothing for a column that is not a foreign key", function()
-      assert.are.same({}, Follow.targets(cache, "dev", "shop", "SELECT * FROM orders", { "id", "customer_id" }, 1))
+    it("reports a schema that isn't loaded, or no server", function()
+      local results = { headers = { "id" }, rows = { { "7" } } }
+      for _, r in ipairs({
+        { err = nil, result = { schema_status = "loading", targets = {} } },
+        { err = "no language server is running for dev", result = nil },
+      }) do
+        response = r
+        local got, err = "unset", nil
+        Follow.targets(datasource, "shop", "SELECT * FROM orders", results, 1, 1, function(t, e)
+          got, err = t, e
+        end)
+        assert.is_nil(got)
+        assert.is_not_nil(err)
+      end
     end)
 
-    it("ignores tables the query doesn't use", function()
-      local targets = Follow.targets(cache, "dev", "shop", "SELECT * FROM customers", { "customer_id" }, 1)
-      assert.are.same({}, targets)
-    end)
-
-    it("needs every column of a composite key in the result", function()
-      local sql = "SELECT * FROM invoices"
-      assert.are.same({}, Follow.targets(cache, "dev", "shop", sql, { "order_id", "customer_id" }, 1))
-      local targets = Follow.targets(cache, "dev", "shop", sql, { "line", "order_id", "customer_id" }, 2)
-      assert.are.equal(1, #targets)
-      assert.are.same({ "order_id", "line" }, targets[1].columns)
-      assert.are.same({ 2, 1 }, targets[1].col_indices)
-    end)
-
-    it("lists keys of joined tables pointing at the same row once", function()
-      local sql = "SELECT o.customer_id FROM orders o JOIN invoices i ON i.order_id = o.id"
-      local targets = Follow.targets(cache, "dev", "shop", sql, { "customer_id" }, 1)
-      assert.are.equal(1, #targets)
-    end)
-
-    it("offers every key when a shared column name points at different tables", function()
-      local sql = "SELECT * FROM order_items JOIN invoices USING (order_id, line)"
-      local targets = Follow.targets(cache, "dev", "shop", sql, { "order_id", "line", "customer_code" }, 1)
-      assert.are.same(
-        { "order_items.order_id → orders.id", "invoices.(order_id, line) → order_items.(order_id, line)" },
-        vim.tbl_map(Follow.label, targets)
-      )
-    end)
-  end)
-
-  describe("build_sql", function()
-    local function target_for(sql, headers, col)
-      return Follow.targets(cache, "dev", "shop", sql, headers, col)[1]
-    end
-
-    it("selects the referenced row, with a bare number for a numeric column", function()
-      local target = target_for("SELECT * FROM orders", { "id", "customer_id" }, 2)
-      assert.are.equal(
-        "SELECT * FROM `Customers` WHERE `id` = 42",
-        Follow.build_sql(cache, datasource, target, { "7", "42" })
-      )
-    end)
-
-    it("quotes and escapes values of other columns", function()
-      local target = target_for("SELECT * FROM order_items", { "order_id", "customer_code" }, 2)
-      assert.are.equal(
-        "SELECT * FROM `Customers` WHERE `code` = 'O''Brien'",
-        Follow.build_sql(cache, datasource, target, { "1", "O'Brien" })
-      )
-    end)
-
-    it("matches every column of a composite key", function()
-      local target = target_for("SELECT * FROM invoices", { "order_id", "line" }, 1)
-      assert.are.equal(
-        "SELECT * FROM `order_items` WHERE `order_id` = 5 AND `line` = 2",
-        Follow.build_sql(cache, datasource, target, { "5", "2" })
-      )
-    end)
-
-    it("qualifies a table outside the connection's database", function()
-      datasource.adapter.config.database = "other"
-      local target = target_for("SELECT * FROM orders", { "id", "customer_id" }, 2)
-      assert.are.equal(
-        "SELECT * FROM `shop`.`Customers` WHERE `id` = 42",
-        Follow.build_sql(cache, datasource, target, { "7", "42" })
-      )
-    end)
-
-    it("refuses a NULL key", function()
-      local target = target_for("SELECT * FROM orders", { "id", "customer_id" }, 2)
-      local sql, err = Follow.build_sql(cache, datasource, target, { "7", "NULL" })
-      assert.is_nil(sql)
-      assert.are.equal("customer_id is NULL, it references nothing", err)
+    it("doesn't ask without a query", function()
+      local got
+      Follow.targets(datasource, "shop", nil, { headers = { "id" }, rows = { { "1" } } }, 1, 1, function(t)
+        got = t
+      end)
+      assert.are.same({}, got)
+      assert.are.equal(0, #requests)
     end)
   end)
 
   describe("preview_lines", function()
-    local target
-
-    before_each(function()
-      target = Follow.targets(cache, "dev", "shop", "SELECT * FROM orders", { "id", "customer_id" }, 2)[1]
-    end)
-
     it("lists every column of the referenced row, aligned", function()
       local result = {
         headers = { "id", "code", "a", "b", "c", "d" },
@@ -210,22 +125,15 @@ describe("Follow", function()
   end)
 
   describe("preview", function()
-    local LSP, Query
-    local original_has_schema, original_get_cache, original_execute
+    local Query, original_execute
 
     before_each(function()
-      LSP, Query = require("abcql.lsp"), require("abcql.db.query")
-      original_has_schema, original_get_cache, original_execute = LSP.has_schema, LSP.get_cache, Query.execute_async
-      LSP.has_schema = function()
-        return true
-      end
-      LSP.get_cache = function()
-        return cache
-      end
+      Query = require("abcql.db.query")
+      original_execute = Query.execute_async
     end)
 
     after_each(function()
-      LSP.has_schema, LSP.get_cache, Query.execute_async = original_has_schema, original_get_cache, original_execute
+      Query.execute_async = original_execute
     end)
 
     it("fetches the referenced row, one row only", function()
@@ -243,66 +151,88 @@ describe("Follow", function()
       assert.are.same({ "→ orders.customer_id → Customers.id", "  id  42" }, got)
     end)
 
-    it("does nothing for a column that is not a foreign key or a NULL key", function()
+    it("does nothing for a column that is not a foreign key, a NULL key or no schema", function()
       Query.execute_async = function()
         error("should not run")
       end
       local results = { headers = { "id", "customer_id" }, rows = { { "7", "NULL" } } }
-      Follow.preview(datasource, "shop", "SELECT * FROM orders", results, 1, 1, 80, function()
-        error("should not call back")
-      end)
-      Follow.preview(datasource, "shop", "SELECT * FROM orders", results, 1, 2, 80, function()
-        error("should not call back")
-      end)
+      local null_key = vim.tbl_extend("force", target, { sql = vim.NIL, error = "customer_id is NULL" })
+      for _, r in ipairs({
+        { result = { schema_status = "loaded", targets = {} } },
+        { result = { schema_status = "loaded", targets = { null_key } } },
+        { result = { schema_status = "error", targets = {} } },
+        { err = "no language server is running for dev" },
+      }) do
+        response = r
+        Follow.preview(datasource, "shop", "SELECT * FROM orders", results, 1, 2, 80, function()
+          error("should not call back")
+        end)
+      end
     end)
   end)
 
   describe("follow", function()
-    local original_has_schema, original_get_cache, original_run, original_notify
+    local original_run, original_notify, original_select, message
 
     before_each(function()
-      local LSP = require("abcql.lsp")
       local Query = require("abcql.db.query")
-      original_has_schema, original_get_cache, original_run = LSP.has_schema, LSP.get_cache, Query.run
-      original_notify = vim.notify
-      LSP.has_schema = function()
-        return true
-      end
-      LSP.get_cache = function()
-        return cache
+      original_run, original_notify, original_select = Query.run, vim.notify, vim.ui.select
+      message = nil
+      vim.notify = function(msg)
+        message = msg
       end
     end)
 
     after_each(function()
-      local LSP = require("abcql.lsp")
-      LSP.has_schema, LSP.get_cache = original_has_schema, original_get_cache
       require("abcql.db.query").run = original_run
-      vim.notify = original_notify
+      vim.notify, vim.ui.select = original_notify, original_select
     end)
+
+    local results = { headers = { "id", "customer_id" }, rows = { { "7", "42" } } }
 
     it("runs the SELECT through Query.run without a confirmation", function()
       local ran
       require("abcql.db.query").run = function(sql, ds, opts)
         ran = { sql = sql, ds = ds, opts = opts }
       end
-      local results = { headers = { "id", "customer_id" }, rows = { { "7", "42" } } }
       Follow.follow(datasource, "shop", "SELECT * FROM orders", results, 1, 2)
       assert.are.equal("SELECT * FROM `Customers` WHERE `id` = 42", ran.sql)
       assert.are.equal(datasource, ran.ds)
       assert.are.same({ confirm = false }, ran.opts)
     end)
 
-    it("says so when the column is not a foreign key", function()
-      local message
-      vim.notify = function(msg)
-        message = msg
+    it("asks which key to follow when there are several", function()
+      local other = vim.tbl_extend("force", target, { label = "invoices.customer_id → Customers.id" })
+      response.result.targets = { target, other }
+      local offered, ran
+      vim.ui.select = function(items, opts, on_choice)
+        offered = vim.tbl_map(opts.format_item, items)
+        on_choice(items[2])
       end
+      require("abcql.db.query").run = function(sql)
+        ran = sql
+      end
+      Follow.follow(datasource, "shop", "SELECT * FROM orders o JOIN invoices i", results, 1, 2)
+      assert.are.same({ "orders.customer_id → Customers.id", "invoices.customer_id → Customers.id" }, offered)
+      assert.are.equal(target.sql, ran)
+    end)
+
+    it("says so when the column is not a foreign key, the key is NULL or the schema isn't loaded", function()
       require("abcql.db.query").run = function()
         error("should not run")
       end
-      local results = { headers = { "id", "customer_id" }, rows = { { "7", "42" } } }
+      response.result.targets = {}
       Follow.follow(datasource, "shop", "SELECT * FROM orders", results, 1, 1)
       assert.are.equal("abcql: id is not a foreign key of the queried tables", message)
+
+      response.result.targets =
+        { vim.tbl_extend("force", target, { sql = vim.NIL, error = "customer_id is NULL, it references nothing" }) }
+      Follow.follow(datasource, "shop", "SELECT * FROM orders", results, 1, 2)
+      assert.are.equal("abcql: customer_id is NULL, it references nothing", message)
+
+      response = { err = "no language server is running for dev" }
+      Follow.follow(datasource, "shop", "SELECT * FROM orders", results, 1, 2)
+      assert.are.equal("abcql: schema of dev is not loaded (attach a buffer or :AbcqlSchemaRefresh)", message)
     end)
   end)
 end)

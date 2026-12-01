@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `abcql.nvim` is a Neovim plugin (Lua, requires Neovim >= 0.11.0) implementing a DataGrip/DBeaver-style
 database client inside the editor: connection management, a query editor + results UI, schema tree,
-SQL completion via an in-process LSP, and result export. Queries are executed by `abcql-backend`, a Go
+SQL completion via a language server (`abcql-backend lsp`), and result export. Queries are executed by `abcql-backend`, a Go
 binary in `backend/` (own Go module) built via `make build` — it talks to the database (MySQL or a
 SQLite file) directly via a native driver and is usable standalone, independent of Neovim.
 
@@ -180,7 +180,7 @@ callback)` (`abcql.db.adapter.base`) builds the request with `build_backend_requ
 `Backend.call("schema", ...)`; an empty `target` is sent as `vim.empty_dict()` (an empty Lua table
 encodes as `[]`). The Lua adapters hold no SQL: they are `ENGINE`, request building (SQLite's
 override) and `escape_identifier`/`escape_value`, which stay until their last callers
-(`abcql.db.follow`, `abcql.lsp.server`, `abcql.export.*`) move in M3/M4.
+(`abcql.export.*`) move in M4.
 
 Adding a new database engine takes, in Go, a connection opener (`openDB` in `schema.go` and a
 branch in `execRequest` in `backend/exec.go`), a `ColumnType -> columnKind` function and a
@@ -279,37 +279,70 @@ for the session (a reload builds fresh adapters, so it is looked up again) and d
 failure. `secret-tool` calls have a `TIMEOUT_MS` (20 s) and the looked-up value only loses one
 trailing newline. The SQLite adapter's `resolve_password` returns nil.
 
-### Fake in-process LSP client
+### Language server (`abcql-backend lsp`)
 
-`abcql.lsp` does not spawn an external language server. `LSP.start` calls `vim.lsp.start` with a
-`cmd` function that returns a hand-built RPC object (`request`/`notify`/`is_closing`/`terminate`)
-whose `request` handler dispatches `initialize`, `textDocument/completion`, `textDocument/hover`,
-`textDocument/documentSymbol`, `textDocument/codeAction`, `workspace/symbol` and `shutdown`
-directly to `abcql.lsp.server` in-process — no real process or socket involved. There is one client
-and one `Server` per datasource (`reuse_client` matches on `settings.datasource`); buffers attach and
-detach, and the client stops when its last buffer detaches. Code actions carry `command`s
-(`abcql.run`, `abcql.browse`) executed through `config.commands`, or `WorkspaceEdit`s (expand `*`,
-INSERT template) applied by the client. The server resolves buffers from `textDocument.uri`, so
-buffers must be named for URIs to round-trip (tests name theirs with `tempname() .. ".sql"`).
+The SQL language server is a real stdio process: `abcql-backend lsp` (`backend/lsp.go` +
+`backend/internal/lsp`), LSP 3.17 with full document sync, one process per datasource. It answers
+`initialize`/`shutdown`/`exit`, `textDocument/completion`, `hover`, `documentSymbol`,
+`codeAction`, `workspace/symbol`, pushes `publishDiagnostics`, and three custom methods:
+`abcql/refreshSchema` (request, replies `{status, error}` after the reload), `abcql/schemaStatus`
+(`{status: loading|loaded|error, error, loaded_at}`; `loaded` with an `error` is a partial load)
+and `abcql/follow` (below). It also pushes `abcql/schemaLoaded` (same shape as the status) after
+every load. Positions use `utf-8` when the client offers it (Neovim does; byte columns, like
+`sqltext`), else utf-16/utf-32 are converted (`encoding.toByte`/`fromByte`). The server keeps the
+documents it is sent (`didOpen`/`didChange`/`didClose`), never reads Neovim buffers, and splits
+them with `sqltext.Scan` only (no tree-sitter; the run path still uses it, so execution is
+unaffected).
 
-Schema (databases/tables/columns/constraints) is cached per-datasource in `abcql.lsp.cache` before
-the client starts, from one `adapter:schema("snapshot")` call (`Cache:load_schema`; the empty cache
-exists from the start, the first failed database in order is the load's error and what did load is
-kept, constraints are best effort); lookups are case-insensitive via `Cache:find_table`. `:AbcqlSchemaRefresh` clears and reloads the
-cache, and `Query.after_schema_change` does the same automatically after a successful
-CREATE/ALTER/DROP/RENAME. All context detection is statement-scoped: `Server:statement_at` uses
-`abcql.db.statements` to hand `abcql.lsp.parser` the current statement (text before the cursor for
-the clause, the whole statement for alias/table resolution). `Parser.last_clause` picks the
-completion context from the closest clause keyword before the cursor. Keywords are always offered,
-ranked after schema items via `sortText` groups (`Completion.RANK`; `JOIN` ranks first). Join
-suggestions come from `Server:join_conditions` (foreign keys grouped by constraint name in either
-direction, then same-name/same-type columns) applied to `Parser.last_joined_table` after `ON`, or
-to every FK-linked table after `JOIN` (`Server:join_table_suggestions`, alias generated from the
-table's initials and de-duplicated against the statement). Diagnostics (unknown tables,
-skipping CTE names and CREATE statements; plus a WARNING from `Server:dangerous_diagnostics` on
-dangerous statements, positioned from the statement's `start_col` + `pos`, which works without
-the schema cache) are pushed with `publishDiagnostics` from a debounced timer on
-`didOpen`/`didChange`.
+`abcql.lsp` (Lua) only starts/stops clients, attaches buffers, writes the credentials handover and
+runs the code-action commands. `LSP.start` calls `vim.lsp.start({ name = "abcql-lsp", cmd = {
+backend, "lsp" }, cmd_env = { ABCQL_CONNECTION_FILE = path }, init_options = { datasource,
+engine, database, lint_dangerous }, settings = { datasource }, commands, handlers })`
+(`Backend.command_path("lsp")` runs the version handshake first). There is one client per
+datasource (`reuse_client` matches `settings.datasource`; a live client gets
+`vim.lsp.buf_attach_client`); buffers attach and detach (`LSP.stop`, also on BufDelete), and the
+client stops when its last buffer detaches. Credentials never go in LSP messages (the LSP log
+records them at DEBUG) or the environment: `LSP.write_handover` writes the
+`build_backend_request` connection fields (password included, no `sql`) with
+`abcql.fs.write_private` to a file in `stdpath("run")/abcql` (`0700`, `ensure_private_dir`); the
+server reads and deletes it while answering `initialize` (`connectionFromFile`; a missing file
+fails `initialize`), and Lua deletes it when `vim.lsp.start` fails, when an existing client was
+reused, and on the client's `on_exit`. The server keeps the request in memory and opens a fresh
+pool for each snapshot (`dialect.TakeSnapshot`).
+
+The schema loads in the background after `initialized` and is replaced as a whole on reload (a
+reload keeps serving the previous cache; the latest load wins, every `refreshSchema` waiter gets
+its result). Until the first load, completion offers keywords only and unknown tables aren't
+reported. After each load every open document's diagnostics are republished, and Lua's
+`abcql/schemaLoaded` handler notifies a failed (ERROR) or partial (WARN) load, so callers of
+`LSP.refresh_schema(name, cb)` don't report load errors again. `:AbcqlSchemaRefresh` refreshes the
+buffer's client, or starts one (which loads) when there is none; `Query.after_schema_change`
+refreshes when the datasource has a client. `LSP.request(name, method, params, cb)` sends any
+request to a datasource's client (`cb(err, result)`; "no language server is running for X" without
+one).
+
+Feature logic (`internal/lsp`, ported from the former Lua server with its spec cases as Go tests):
+`document.statementAt` picks the statement under the cursor (on a shared line, the last one
+starting at or before it; past a statement's `;` it isn't in it) and hands
+`internal/sqlcontext` the statement text before the cursor (clause) and the whole statement
+(aliases, tables). `sqlcontext.LastClause` picks the completion context from the closest clause
+keyword before the cursor. Keywords are always offered, ranked after schema items via `sortText`
+groups (`rankJoin` < `rankPrimary` < `rankSecondary` < `rankKeyword`). Join suggestions come from
+`joinConditions` (foreign keys grouped by constraint name in either direction, then
+same-name/same-type columns) applied to `sqlcontext.LastJoinedTable` after `ON`, or to every
+FK-linked table after `JOIN` (`joinTableSuggestions`, alias from the table's initials,
+de-duplicated against the statement). Diagnostics (unknown tables, skipping CTE names and
+CREATE/RENAME statements; dangerous statements through `sqltext.Dangerous` unless
+`lint_dangerous` is off, which works without the schema) are positioned from the statement text
+(`textPosition`) and debounced per document (300 ms) on the server. Code actions carry `command`s
+(`abcql.run` `{uri, line}`, `abcql.browse` `{sql, uri}`) that Neovim runs through the client's
+`commands` (`abcql.run` → `Query.execute_at_line`), or `WorkspaceEdit`s (expand `*`, INSERT
+template). `abcql/follow` takes `{query, database, headers, column (0-based), row}` and answers
+`{targets: [{label, database, table, ref_database, ref_table, columns, ref_columns, col_indices,
+sql | error}], schema_status}`: the FKs of the query's tables containing the column (a composite key
+needs all its columns in the result), with the `SELECT` of the referenced row quoted by the
+dialect (bare number for a numeric column, qualified when outside `init_options.database`), or
+`error` for a NULL key.
 
 ### UI state machine
 
@@ -343,9 +376,9 @@ change (`s`/`=`/`!`/`f`/`F`/`X`) keeping the cursor column. Column widths come f
 rows, with the `▲`/`▼` indicator included in the header text. Results-buffer keys are declared once in
 `RESULTS_KEYMAPS` (grouped `{ keys, action, description }`), which both binds them and builds the
 `g?` legend float — add new keys there, not with a separate `vim.keymap.set`. `gf` (follow a foreign key) hands the cell, the
-result's query and datasource to `abcql.db.follow`, which matches the column against the FKs of
-the query's tables in the LSP cache (`LSP.get_cache()`) and runs the SELECT of the referenced row
-through `Query.run`. The `K` cell popup uses the same matching (`Follow.preview`, silent when
+result's query and datasource to `abcql.db.follow`, which asks the datasource's language server
+(`abcql/follow`, see above) for the FKs the column belongs to and runs the SELECT of the
+referenced row through `Query.run` (a picker when there are several). The `K` cell popup uses the same matching (`Follow.preview`, silent when
 the column isn't a key or the schema isn't loaded) to append the referenced row (all its
 columns, values cut to the popup width; the `SELECT` goes through `Query.execute_async` with `max_rows = 1`, so it skips
 history) to the popup when the query returns. Export goes through
@@ -389,12 +422,7 @@ LEFT/RIGHT joins and a JOIN without ON/USING are still flagged). Detection is co
 `exec.go`, `sqltext.IsExec`: INSERT/UPDATE/DELETE/REPLACE after leading comments) uses the same
 classifier.
 
-`abcql.db.statements` keeps a Lua copy of the scanner (`scan`, `skip_literal`,
-`strip_leading_comments`, `first_keyword`, `at_line`, `split_buffer`) and `dangerous` only for
-the in-process LSP, which calls them synchronously inside request handlers (marked LSP-only;
-removed in M3, see `docs/specs/`). Until then the Lua and Go copies must agree: the cases in
-`tests/abcql/db/statements_spec.lua` are mirrored in `backend/internal/sqltext/*_test.go`.
-`Query.get_statements` (Lua scanner) serves the LSP only.
+`abcql.db.statements` holds only `split_treesitter`; there is no Lua SQL scanner left.
 
 `abcql.db.query` has three entry points, which each analyse once before any prompt:
 `execute_query_at_cursor` (the buffer with the cursor), `execute_selection` (the selection's

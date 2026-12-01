@@ -176,3 +176,35 @@ removes the switch. Release only after step 7.
 
 - None intended for users. `:LspInfo` now shows a real `abcql-backend lsp` process (CHANGELOG
   *Changed*: "the SQL language server now runs as a separate process").
+
+## Implementation notes
+
+- **No transition switch.** All eight steps landed together on the refactoring branch, so the
+  `vim.g.abcql_lsp` switch of steps 1 to 6 was never added: the Lua server, parser, completion and
+  cache were deleted in the same change.
+- **Protocol additions beyond the plan.**
+  - The server pushes `abcql/schemaLoaded` (`{status, error, loaded_at}`, the `abcql/schemaStatus`
+    shape) after every load. Lua's handler reports a failed load (ERROR) or a partial one (WARN,
+    `status: "loaded"` with an `error`: the first failing database, as before), so the initial
+    load, `:AbcqlSchemaRefresh` and `after_schema_change` report it once.
+  - `abcql/follow` takes `column` as a 0-based index into `headers`. Its response carries
+    `schema_status` next to `targets` (so `gf` can say "schema not loaded" rather than "not a
+    foreign key"), and each target also has `database`, `table`, `ref_columns`, `col_indices`
+    (0-based) and, instead of `sql`, an `error` for a NULL key.
+  - `init_options.database` is the adapter's `config.database` (`main` for SQLite, whose request
+    `database` is the file path): follow SQL qualifies tables outside it.
+- **Reloads keep the previous cache** while they run and after a failed one (the Lua cache was
+  cleared first). Only the latest load is applied; every pending `abcql/refreshSchema` gets its
+  result.
+- **`initialize` fails** with a JSON-RPC error when the handover file can't be read or deleted, as
+  planned. Neovim reports that as a failed `initialize` callback; it can only happen when the file
+  Lua just wrote disappears.
+- **Fixes found while porting** (the Go tests cover them): the statement under the cursor on a line
+  holding several statements is the one at the cursor, not the first; text after a statement's
+  `;` isn't part of it; "expand `*`" and the unknown-table range search the statement's own text,
+  not the whole line; the JOIN snippet's `$1.` alias replacement only matches whole identifiers.
+- **Measured** on a 5,000-line file (1,000 five-line SELECTs with a join): one diagnostics pass
+  took 41.6 ms on Neovim's main thread with the Lua server (scanner split, no tree-sitter); the Go
+  server takes 12.4 ms (`BenchmarkDiagnostics`) on its own process, debounced, so typing only
+  costs Neovim the `didChange` message. With `vim.lsp.set_log_level("debug")` the LSP log of the
+  smoke test holds no password, and the handover directory is empty after `initialize`.

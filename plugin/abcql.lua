@@ -147,12 +147,18 @@ vim.api.nvim_create_user_command("AbcqlSchemaRefresh", function()
     return
   end
 
+  -- The cache lives in the datasource's language server: reload it there, or start one (which loads it).
+  -- A failed load is reported by the server's schemaLoaded notification.
   local LSP = require("abcql.lsp")
-  LSP.refresh_schema(datasource.name, datasource.adapter, function(err)
-    if err then
-      vim.notify("Failed to refresh schema: " .. err, vim.log.levels.ERROR)
-    end
-  end)
+  if LSP.get_client_id(datasource.name) then
+    LSP.refresh_schema(datasource.name, function() end)
+  else
+    LSP.start(bufnr, datasource, function(err)
+      if err then
+        vim.notify("abcql: failed to start completion: " .. err, vim.log.levels.ERROR)
+      end
+    end)
+  end
 end, {
   desc = "Refresh LSP schema cache for SQL completion",
 })
