@@ -180,8 +180,12 @@ end
 --- @return ExportContext
 local function source_context()
   local opts = require("abcql.ui").get_display_opts()
-  local sql = opts.sent_query or opts.query
-  local names = sql and require("abcql.lsp.parser").extract_table_names(sql) or {}
+  -- A run carries the tables of the statement it shows; a result replayed from history is analysed.
+  local names = opts.tables
+  if not names then
+    local sql = opts.sent_query or opts.query
+    names = sql and require("abcql.db.analysis").tables(sql) or {}
+  end
   return {
     table = #names == 1 and names[1] or nil,
     adapter = opts.datasource and opts.datasource.adapter or nil,

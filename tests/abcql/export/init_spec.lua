@@ -1,8 +1,17 @@
 describe("Export", function()
+  local Fake = dofile("tests/helpers/fake_analyze.lua")
   local Export
+  local original_call_sync
 
   before_each(function()
     Export = require("abcql.export")
+    Fake.reset()
+    original_call_sync = require("abcql.backend").call_sync
+    require("abcql.backend").call_sync = Fake.call_sync
+  end)
+
+  after_each(function()
+    require("abcql.backend").call_sync = original_call_sync
   end)
 
   it("copies the formatted lines to the clipboard registers instead of writing a file", function()
@@ -82,22 +91,41 @@ describe("Export", function()
     end)
   end)
   describe("insert context", function()
-    local function export_with_query(sql)
+    local function export_with_opts(display_opts)
       local UI = require("abcql.ui")
       local og, od = UI.get_visible_results, UI.get_display_opts
       UI.get_visible_results = function()
         return { headers = { "a" }, rows = { { "1" } } }
       end
       UI.get_display_opts = function()
-        return { query = sql }
+        return display_opts
       end
       Export.export_current("insert", { clipboard = true })
       UI.get_visible_results, UI.get_display_opts = og, od
       return vim.fn.getreg('"', 1, 1)
     end
 
+    local function export_with_query(sql)
+      return export_with_opts({ query = sql })
+    end
+
     it("names the table when the query reads exactly one", function()
       assert.are.equal("INSERT INTO users (a)", export_with_query("SELECT a FROM users")[1])
+      assert.are.same({
+        statements = { { text = "SELECT a FROM users", start_line = 1, start_col = 0, end_line = 1 } },
+        auto_limit = 0,
+      }, Fake.requests[1])
+    end)
+
+    it("uses the tables a run analysed instead of analysing again", function()
+      local lines = export_with_opts({ query = "SELECT a FROM users", sent_query = "x", tables = { "orders" } })
+      assert.are.equal("INSERT INTO orders (a)", lines[1])
+      assert.are.equal(0, #Fake.requests)
+    end)
+
+    it("analyses the SQL as sent when no tables came with the result", function()
+      export_with_opts({ query = "SELECT a FROM users", sent_query = "SELECT a FROM accounts LIMIT 5" })
+      assert.are.equal("SELECT a FROM accounts LIMIT 5", Fake.requests[1].statements[1].text)
     end)
 
     it("leaves a placeholder for joins", function()

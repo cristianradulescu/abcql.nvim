@@ -70,6 +70,7 @@ tree/completion/results UI. `make test` doesn't start it. See `docker/README.md`
 - `lua/abcql/backend/init.lua` — spawns `bin/abcql-backend` as a one-shot subprocess per query via `vim.system` (`call(command, ...)`/`call_sync`; `invoke`/`invoke_sync` are the `exec` ones), after a once-per-session version handshake (`ensure_compatible`, `version --json`); resolves the binary path from `config.backend.path` or the plugin's own runtime directory.
 - `lua/abcql/init.lua` — plugin entry point
 - `lua/abcql/db/adapter/` — adapter pattern; `mysql.lua` and `sqlite.lua`; adding a DB = new adapter file here **and** a matching engine branch in `execRequest` (`backend/exec.go`) (see CLAUDE.md)
+- `lua/abcql/db/analysis.lua` — `abcql-backend analyze` (Go `backend/internal/sqltext`): statement splitting, classification, dangerous lint, implicit commit, auto-LIMIT and table names for the query path; `lua/abcql/db/query.lua` keeps the policy (readonly, prompts). `lua/abcql/db/statements.lua` keeps tree-sitter splitting plus a Lua scanner/lint used only by the in-process LSP until M3 (`docs/specs/`). Lua specs stub the backend with `tests/helpers/fake_analyze.lua`.
 - `lua/abcql/config.lua` — metatable proxy; do not hold a reference to the internal table directly
 - `lua/abcql/db/init.lua` — buffer-to-datasource registry keyed by `bufnr`; LSP server starts when a datasource activates
 - `plugin/abcql.lua` — registers all `:AbcqlXxx` commands at startup; guarded by `vim.g.loaded_abcql`

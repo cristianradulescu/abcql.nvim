@@ -362,6 +362,20 @@ echo '{"engine":"mysql","host":"127.0.0.1","port":3306,"user":"root","database":
 echo '{"engine":"sqlite","database":"/path/to/app.db","sql":"select 1"}' | bin/abcql-backend exec
 ```
 
+`abcql-backend analyze` is the SQL text analysis abcql.nvim runs before every query: it splits
+`text` into statements and reports, for each, its position, first keyword, whether it writes,
+changes the schema or implicitly commits, why it is dangerous (UPDATE/DELETE without WHERE,
+TRUNCATE), what auto-LIMIT sends, and the tables it uses:
+
+```sh
+echo '{"text":"select * from t;\nupdate t set a = 1","cursor":{"line":2,"col":0},"auto_limit":100}' \
+  | bin/abcql-backend analyze
+```
+
+Instead of `text` it takes pre-split `statements` (`[{text, start_line, start_col, end_line}]`).
+`cursor` (1-indexed line, 0-based byte column) adds the 0-based `cursor_index` of the statement on
+that line (or the next one), and `auto_limit` (`0` = off) is the LIMIT added to a plain SELECT.
+
 `bin/abcql-backend version` prints `abcql-backend X.Y.Z`; `version --json` prints
 `{"version": "X.Y.Z", "commands": [...]}`, the subcommands this binary has. abcql.nvim runs it once
 per Neovim session and refuses to use a binary from another release (`abcql-backend is <x>,

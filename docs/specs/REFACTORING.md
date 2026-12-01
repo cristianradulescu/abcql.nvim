@@ -84,7 +84,7 @@ together (see its spec).
 ## Status
 
 - [x] M0 Backend groundwork
-- [ ] M1 SQL analysis in Go
+- [x] M1 SQL analysis in Go
 - [ ] M2 Schema introspection and dialects
 - [ ] M3 Language server in Go
 - [ ] M4 Export formatting

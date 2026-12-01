@@ -1,6 +1,7 @@
 describe("Sessions", function()
+  local Fake = dofile("tests/helpers/fake_analyze.lua")
   local Sessions, BackendSession, Query
-  local original_notify, original_start
+  local original_notify, original_start, original_call_sync
   local starts, sent, choices, answer, closed
 
   --- A started session whose backend replies are scripted by `reply(op, fields)`.
@@ -66,10 +67,15 @@ describe("Sessions", function()
     package.loaded["abcql.db"] = {
       setup = function() end,
       refresh_winbar = function() end,
+      get_active_datasource = function() end,
     }
+    Fake.reset()
+    original_call_sync = require("abcql.backend").call_sync
+    require("abcql.backend").call_sync = Fake.call_sync
   end)
 
   after_each(function()
+    require("abcql.backend").call_sync = original_call_sync
     BackendSession.start = original_start
     vim.notify = original_notify
     package.loaded["abcql.db"] = nil

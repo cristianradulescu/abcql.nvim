@@ -11,10 +11,22 @@ breaking change.
 
 ### Changed
 
+- SQL analysis (statement splitting, write/read classification, the dangerous-statement lint,
+  implicit-commit detection, auto-LIMIT) runs in `abcql-backend analyze` instead of Lua, so the
+  backend and the plugin classify statements the same way. Running a query starts with one quick
+  extra backend call (a few milliseconds).
 - A stale `abcql-backend` (built from another release) is now refused with one message saying to
   run `make build`, instead of failing in whatever way the mismatch causes. The check runs once
   per Neovim session, so restart after rebuilding. `abcql-backend version --json` reports the
   version and the subcommands the binary has.
+
+### Fixed
+
+- An `INSERT`/`UPDATE`/`DELETE`/`REPLACE` that starts with a comment (for example a selection
+  `-- fix` + `UPDATE ...`) reports its affected-row count: the backend didn't skip leading
+  comments when choosing how to run a statement, so it ran it as a query.
+- Exporting as `insert`/`update` after a buffer or multi-statement selection run names the table
+  of the statement whose result is shown, instead of looking at every statement of the batch.
 
 ## [1.0.0] - 2026-11-13
 

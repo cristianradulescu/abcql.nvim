@@ -1,10 +1,19 @@
 describe("Query", function()
+  local Fake = dofile("tests/helpers/fake_analyze.lua")
   local Query
-  local original_notify
+  local original_notify, original_backend
 
   before_each(function()
     original_notify = vim.notify
     vim.notify = function() end
+    Fake.reset()
+    original_backend = package.loaded["abcql.backend"]
+    package.loaded["abcql.backend"] = {
+      call_sync = Fake.call_sync,
+      invoke = function()
+        error("unexpected backend invoke")
+      end,
+    }
     package.loaded["abcql.config"] = nil
     package.loaded["abcql.db"] = nil
     package.loaded["abcql.db.query"] = nil
@@ -14,25 +23,72 @@ describe("Query", function()
 
   after_each(function()
     vim.notify = original_notify
+    package.loaded["abcql.backend"] = original_backend
   end)
 
-  describe("get_query_at_cursor", function()
-    it("returns the statement under the cursor", function()
-      local buf = vim.api.nvim_create_buf(true, false)
+  describe("execute_query_at_cursor", function()
+    local buf, ran, ds
+
+    before_each(function()
+      require("abcql.config").query.treesitter = false
+      buf = vim.api.nvim_create_buf(true, false)
       vim.api.nvim_set_current_buf(buf)
-      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "select 1;", "", "select", "  2;" })
-      vim.api.nvim_win_set_cursor(0, { 4, 0 })
-      assert.are.equal("select\n  2", Query.get_query_at_cursor())
-      vim.api.nvim_win_set_cursor(0, { 2, 0 })
-      assert.are.equal("select\n  2", Query.get_query_at_cursor())
+      ds = { name = "dev", auto_limit = 50 }
+      package.loaded["abcql.db"] = {
+        get_active_datasource = function()
+          return ds
+        end,
+        ensure_datasource = function(_, callback)
+          callback(ds)
+        end,
+      }
+      ran = nil
+      Query.run = function(sql, datasource, opts)
+        ran = { sql = sql, datasource = datasource, opts = opts }
+      end
+    end)
+
+    after_each(function()
+      package.loaded["abcql.db"] = nil
       vim.api.nvim_buf_delete(buf, { force = true })
     end)
 
-    it("returns an empty string for an empty buffer", function()
-      local buf = vim.api.nvim_create_buf(true, false)
-      vim.api.nvim_set_current_buf(buf)
-      assert.are.equal("", Query.get_query_at_cursor())
-      vim.api.nvim_buf_delete(buf, { force = true })
+    it("asks the backend for the statement under the cursor and runs it with that analysis", function()
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "select 1;", "", "select 2;" })
+      vim.api.nvim_win_set_cursor(0, { 2, 0 })
+      Query.execute_query_at_cursor()
+
+      assert.are.equal(1, #Fake.requests)
+      assert.are.same(
+        { text = "select 1;\n\nselect 2;", cursor = { line = 2, col = 0 }, auto_limit = 50 },
+        Fake.requests[1]
+      )
+      assert.are.equal("select 2", ran.sql)
+      assert.are.equal("select 2", ran.opts.analysis.text)
+      assert.are.equal(50, ran.opts.analysis.auto_limit)
+      assert.are.same({ bufnr = buf, start_line = 3, end_line = 3 }, ran.opts.mark)
+    end)
+
+    it("warns about a blank buffer without resolving a datasource", function()
+      package.loaded["abcql.db"].ensure_datasource = function()
+        error("must not resolve a datasource")
+      end
+      Query.execute_query_at_cursor()
+      assert.is_nil(ran)
+    end)
+
+    it("reports a failed analysis and runs nothing", function()
+      local notified
+      vim.notify = function(msg)
+        notified = msg
+      end
+      package.loaded["abcql.backend"].call_sync = function()
+        return nil, "abcql-backend is 0.9.0, abcql.nvim is 1.0.0"
+      end
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "select 1;" })
+      Query.execute_query_at_cursor()
+      assert.is_nil(ran)
+      assert.is_not_nil(notified:find("0.9.0", 1, true))
     end)
   end)
 
@@ -52,20 +108,20 @@ describe("Query", function()
     local ds = { name = "dev" }
 
     it("confirms only writes by default", function()
-      assert.is_false(Query.should_confirm(ds, "select 1"))
-      assert.is_true(Query.should_confirm(ds, "delete from t"))
+      assert.is_false(Query.should_confirm(ds, false))
+      assert.is_true(Query.should_confirm(ds, true))
     end)
 
     it("honours the global policy", function()
       require("abcql.config").setup({ query = { confirm = "always" } })
-      assert.is_true(Query.should_confirm(ds, "select 1"))
+      assert.is_true(Query.should_confirm(ds, false))
       require("abcql.config").setup({ query = { confirm = "never" } })
-      assert.is_false(Query.should_confirm(ds, "drop table t"))
+      assert.is_false(Query.should_confirm(ds, true))
     end)
 
     it("lets the datasource override the policy", function()
-      assert.is_true(Query.should_confirm({ name = "prod", confirm = "always" }, "select 1"))
-      assert.is_false(Query.should_confirm({ name = "scratch", confirm = "never" }, "delete from t"))
+      assert.is_true(Query.should_confirm({ name = "prod", confirm = "always" }, false))
+      assert.is_false(Query.should_confirm({ name = "scratch", confirm = "never" }, true))
     end)
   end)
 
@@ -106,6 +162,7 @@ describe("Query", function()
         clear_running = function() end,
       }
       package.loaded["abcql.backend"] = {
+        call_sync = Fake.call_sync,
         invoke = function(request, callback)
           assert.are.equal("select 1 LIMIT 1000", request.sql)
           assert.are.equal(0, request.max_rows)
@@ -137,6 +194,96 @@ describe("Query", function()
     end)
   end)
 
+  describe("run's analysis", function()
+    local displayed, ds
+
+    before_each(function()
+      displayed = {}
+      package.loaded["abcql.history"] = { save = function() end }
+      package.loaded["abcql.ui"] = {
+        display = function(results, _, opts)
+          table.insert(displayed, { results = results, opts = opts })
+        end,
+        set_running = function() end,
+        clear_running = function() end,
+      }
+      package.loaded["abcql.backend"].invoke = function(_, callback)
+        callback({ query_type = "select", headers = {}, rows = {}, row_count = 0 }, nil)
+        return {}
+      end
+      package.loaded["abcql.db.query"] = nil
+      Query = require("abcql.db.query")
+      ds = {
+        name = "dev",
+        auto_limit = 10,
+        adapter = {
+          build_backend_request = function(_, sql)
+            return { sql = sql }
+          end,
+        },
+      }
+    end)
+
+    after_each(function()
+      package.loaded["abcql.history"] = nil
+      package.loaded["abcql.ui"] = nil
+    end)
+
+    it("analyses the SQL as one statement with the datasource's auto-LIMIT", function()
+      Fake.facts["select * from t"] = { tables = { "t" } }
+      Query.run("select * from t", ds, { confirm = false })
+      assert.are.same({
+        statements = { { text = "select * from t", start_line = 1, start_col = 0, end_line = 1 } },
+        auto_limit = 10,
+      }, Fake.requests[1])
+      assert.are.same({ "t" }, displayed[1].opts.tables)
+    end)
+
+    it("reuses the caller's analysis only when it is of this SQL with this auto-LIMIT", function()
+      local analysis = Fake.call_sync("analyze", { text = "select 1", auto_limit = 10 }).statements[1]
+      analysis.auto_limit = 10
+      Fake.reset()
+      Query.run("select 1", ds, { confirm = false, analysis = analysis })
+      assert.are.equal(0, #Fake.requests)
+
+      analysis.auto_limit = 0
+      Query.run("select 1", ds, { confirm = false, analysis = analysis })
+      assert.are.equal(1, #Fake.requests)
+
+      analysis.auto_limit = 10
+      Query.run("-- c\nselect 1", ds, { confirm = false, analysis = analysis })
+      assert.are.equal(2, #Fake.requests)
+    end)
+
+    it("shows a failed analysis as the query's error and runs nothing", function()
+      package.loaded["abcql.backend"].call_sync = function()
+        return nil, "analysis timed out"
+      end
+      package.loaded["abcql.backend"].invoke = function()
+        error("must not run")
+      end
+      local err
+      Query.run("select 1", ds, {
+        on_done = function(_, e)
+          err = e
+        end,
+      })
+      assert.are.equal("analysis timed out", err)
+      assert.are.equal("analysis timed out", displayed[1].results)
+    end)
+
+    it("treats blank SQL as nothing to execute", function()
+      local err
+      Query.run("-- only a comment", ds, {
+        on_done = function(_, e)
+          err = e
+        end,
+      })
+      assert.are.equal("empty statement", err)
+      assert.are.equal(0, #displayed)
+    end)
+  end)
+
   describe("run with auto-LIMIT", function()
     --- Run a statement with mocked UI/history/backend; returns the backend request,
     --- the displayed result and the SQL saved to history.
@@ -155,6 +302,7 @@ describe("Query", function()
         clear_running = function() end,
       }
       package.loaded["abcql.backend"] = {
+        call_sync = Fake.call_sync,
         invoke = function(request, callback)
           captured.request = request
           callback({ query_type = "select", headers = { "1" }, rows = { { "1" } }, row_count = 1 }, nil)
@@ -186,6 +334,9 @@ describe("Query", function()
     end)
 
     it("saves the SQL as written to history", function()
+      Fake.facts["select * from t -- note"] = {
+        limit = { status = "added", sql = "select * from t LIMIT 1000 -- note" },
+      }
       local c = run("select * from t -- note")
       assert.are.equal("select * from t LIMIT 1000 -- note", c.request.sql)
       assert.are.equal("select * from t -- note", c.saved)
@@ -237,6 +388,7 @@ describe("Query", function()
       package.loaded["abcql.ui"] = ui
       package.loaded["abcql.history"] = { save = function() end }
       package.loaded["abcql.backend"] = {
+        call_sync = Fake.call_sync,
         invoke = function(request, callback)
           invoked = request.sql
           callback({ query_type = "write", affected_rows = 3 }, nil)
@@ -277,6 +429,7 @@ describe("Query", function()
           },
         }
         package.loaded["abcql.db"] = {
+          get_active_datasource = function() end,
           ensure_datasource = function(_, callback)
             callback(ds)
           end,
@@ -453,8 +606,8 @@ describe("Query", function()
 
         it("checks every statement for a schema change when the error names none", function()
           local checked = {}
-          Query.after_schema_change = function(sql)
-            table.insert(checked, sql)
+          Query.after_schema_change = function(stmt)
+            table.insert(checked, stmt.text)
           end
           package.loaded["abcql.backend"].invoke = function(_, callback)
             callback(nil, "Query cancelled")

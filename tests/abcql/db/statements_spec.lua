@@ -1,3 +1,5 @@
+-- LSP-only: the Lua scanner and lint stay until the language server moves to Go (M3). Their cases
+-- are mirrored in backend/internal/sqltext, and both must keep passing them.
 local Statements = require("abcql.db.statements")
 
 describe("Statements", function()
@@ -91,46 +93,6 @@ describe("Statements", function()
     end)
   end)
 
-  describe("is_write", function()
-    it("treats reads as non-write", function()
-      for _, sql in ipairs({
-        "select 1",
-        "SHOW TABLES",
-        "describe t",
-        "explain select 1",
-        "with x as (select 1) select * from x",
-        "(select 1)",
-      }) do
-        assert.is_false(Statements.is_write(sql), sql)
-      end
-    end)
-
-    it("treats DML and DDL as writes", function()
-      for _, sql in ipairs({
-        "insert into t values (1)",
-        "UPDATE t set x=1",
-        "delete from t",
-        "drop table t",
-        "alter table t add c int",
-        "truncate t",
-        "create table t (x int)",
-        "set foreign_key_checks=0",
-      }) do
-        assert.is_true(Statements.is_write(sql), sql)
-      end
-    end)
-
-    it("ignores leading comments", function()
-      assert.is_true(Statements.is_write("-- note\n/* more */ delete from t"))
-      assert.is_false(Statements.is_write("-- delete\nselect 1"))
-    end)
-
-    it("returns false for blank input", function()
-      assert.is_false(Statements.is_write(""))
-      assert.is_false(Statements.is_write("-- only a comment"))
-    end)
-  end)
-
   describe("dangerous", function()
     local function message(sql)
       local danger = Statements.dangerous(sql)
@@ -214,38 +176,6 @@ describe("Statements", function()
       assert.is_nil(Statements.dangerous("INSERT INTO t VALUES (1) ON DUPLICATE KEY UPDATE a = 1"))
       assert.is_nil(Statements.dangerous("SELECT * FROM t"))
       assert.is_nil(Statements.dangerous(""))
-    end)
-  end)
-
-  describe("implicit_commit", function()
-    it("names the keyword that commits the open transaction", function()
-      for sql, want in pairs({
-        ["BEGIN"] = "BEGIN",
-        ["-- c\nstart transaction"] = "START",
-        ["drop table t"] = "DROP",
-        ["ALTER TABLE t ADD c int"] = "ALTER",
-        ["truncate t"] = "TRUNCATE",
-        ["LOCK TABLES t WRITE"] = "LOCK",
-        ["grant select on *.* to u"] = "GRANT",
-        ["SET autocommit = 1"] = "SET autocommit = 1",
-        ["set @@session.autocommit=ON"] = "SET autocommit = 1",
-      }) do
-        assert.are.equal(want, Statements.implicit_commit(sql), sql)
-      end
-    end)
-
-    it("ignores everything else", function()
-      for _, sql in ipairs({
-        "SELECT 1",
-        "UPDATE t SET a = 1",
-        "CREATE TEMPORARY TABLE t (a int)",
-        "DROP TEMPORARY TABLE t",
-        "SET autocommit = 0",
-        "SET @a = 1",
-        "COMMIT",
-      }) do
-        assert.is_nil(Statements.implicit_commit(sql), sql)
-      end
     end)
   end)
 end)

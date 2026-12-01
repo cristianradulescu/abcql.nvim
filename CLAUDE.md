@@ -120,7 +120,8 @@ Error messages never include the DSN.
 
 The request also carries `max_rows` (from `query.max_rows`, default 1000); the backend stops
 scanning after that many rows and sets `truncated: true`, which the results footer/winbar surface.
-`Query.run` passes each statement through `abcql.db.limit` (auto-LIMIT): a plain top-level
+Auto-LIMIT is part of the backend's analysis (`sqltext.ApplyLimit`, reported as each analysed
+statement's `limit = {status, sql}`; `abcql.db.limit` only resolves `n`): a plain top-level
 SELECT / `WITH ... SELECT` / UNION without a LIMIT gets `LIMIT n` in the *sent* SQL, placed right
 after the last real token — so before a trailing `;`/comment, and before a FOR UPDATE/FOR SHARE/
 LOCK IN SHARE MODE clause and any comment in front of it (`n` = datasource `auto_limit` >
@@ -128,7 +129,7 @@ LOCK IN SHARE MODE clause and any comment in front of it (`n` = datasource `auto
 a top-level LIMIT — the user's own or the added one — `max_rows` is sent as `0`, so an explicit
 LIMIT is never lowered; `max_rows` only caps statements the rewrite leaves alone (SHOW, CALL,
 SELECT ... INTO, anything not confidently a plain SELECT). Top-level detection reuses
-`Statements.skip_literal` (the quote/comment skipping shared with `Statements.scan`). The buffer
+`sqltext.SkipLiteral` (the quote/comment skipping shared with `sqltext.Scan`). The buffer
 and history keep the original SQL; `results.auto_limit` drives the `auto LIMIT N` footer/winbar
 hint.
 A request may instead carry `statements: [{sql, max_rows}]` (it takes precedence over `sql`): the
@@ -206,7 +207,7 @@ transaction survive (and the error says whether one is open). The session never 
 connection (or an unreadable state) replies `session_lost` and exits, and EOF on stdin exits too —
 closing the connection is what makes the server roll back; nothing in the code ever COMMITs.
 `runStatements` is shared with the one-shot batch.
-A statement that would implicitly commit the open transaction (`Statements.implicit_commit`: first
+A statement that would implicitly commit the open transaction (`implicit_commit` fact, `sqltext.ImplicitCommit`: first
 keyword BEGIN/START/DDL/LOCK/GRANT..., `SET autocommit = 1`, not TEMPORARY tables) forces the
 confirmation float like a dangerous one (`Query.implicit_commit`, skipped under `dangerous_confirmed`;
 a buffer run lists it in the same up-front prompt).
@@ -341,35 +342,67 @@ subtree and refetches, `Tree.reset()` drops everything (called from `:AbcqlDatas
 
 ### Query lifecycle
 
-`abcql.db.statements` splits buffer text into statements: a character scanner that understands
-quotes, backtick identifiers and `--`/`#`/`/* */` comments (so `;` inside those never splits, and
-several statements may share a line), with a tree-sitter `sql` pass tried first when the parser is
-installed and the tree has no errors (it slices by node columns, so statements may share a line
-there too). Each `abcql.Statement` carries `start_col` (0-based byte column of its first token,
-after leading comments) next to its line range. It also classifies statements (`is_write`:
-anything whose first keyword isn't SELECT/SHOW/DESCRIBE/EXPLAIN/WITH/USE...) and flags dangerous
-ones: `Statements.dangerous(sql)` walks top-level tokens (paren depth 0, quotes/comments skipped
-by `Statements.skip_literal`, shared with `scan` and `abcql.db.limit`) and returns `{keyword, table, pos, message}`
-for UPDATE/DELETE with no WHERE (also after WITH, and with a LIMIT, worded "up to N [arbitrary]
-rows"), a literal `WHERE 1`/`1=1`/`TRUE`, or TRUNCATE. Not flagged: DROP, and multi-table
-UPDATE/DELETE restricted by an inner JOIN with ON/USING (`has_inner_join`; comma, CROSS,
+SQL text analysis lives in the backend: `backend/internal/sqltext` (a byte-for-byte port of the
+former Lua modules; positions are byte offsets, character classes ASCII-only) behind the one-shot
+`abcql-backend analyze` command (`backend/analyze.go`). `abcql.db.analysis` calls it through
+`Backend.call_sync` (`Analysis.TIMEOUT_MS`, 2 s): `run(request)` takes `text` (the backend splits
+it with `sqltext.Scan`) or pre-split `statements` (tree-sitter's, see below; blank ones dropped),
+an optional `cursor` (`cursor_index`, made 1-based, uses at_line semantics: the statement under
+the line, else the next one) and `auto_limit`, and returns `abcql.AnalyzedStatement`s: position
+(`text`, `start_line`, `start_col` — 0-based byte column of the first token after leading
+comments — `end_line`), `first_keyword`, `is_write` (first keyword isn't SELECT/SHOW/DESCRIBE/
+EXPLAIN/WITH/USE...), `schema_change` (CREATE/ALTER/DROP/RENAME), `implicit_commit`, `dangerous`,
+`limit = {status, sql}`, `tables`, and the `auto_limit` they were computed with. Every fact derives
+from the statement's `text` alone; an empty list means the input was blank. `Analysis.statement`
+analyses one piece of SQL exactly as written, `with_limit` re-analyses statements whose
+`auto_limit` differs from the datasource's (keeping their positions), and `tables` serves exports.
+A failed analysis (stale binary, timeout) is the run's error. Lua keeps the policy: readonly,
+confirmation, dangerous and implicit-commit decisions are all in `abcql.db.query`.
+
+The scanner understands quotes, backtick identifiers and `--`/`#`/`/* */` comments (so `;` inside
+those never splits, and several statements may share a line). When the tree-sitter `sql` parser is
+installed and the tree has no errors (`query.treesitter`, default on), `Statements.split_treesitter`
+slices the buffer by node columns in Lua and those statements are sent pre-split (the backend is
+cgo-free, so it can't use tree-sitter). The dangerous lint (`sqltext.Dangerous`) walks top-level
+tokens (paren depth 0, quotes/comments skipped) and returns `{keyword, table, pos, message}` for
+UPDATE/DELETE with no WHERE (also after WITH, and with a LIMIT, worded "up to N [arbitrary]
+rows"), a literal `WHERE 1`/`1=1`/`TRUE`, or TRUNCATE; for a pre-split statement it reports the
+first dangerous statement inside its text. Not flagged: DROP, and multi-table
+UPDATE/DELETE restricted by an inner JOIN with ON/USING (`hasInnerJoin`; comma, CROSS,
 LEFT/RIGHT joins and a JOIN without ON/USING are still flagged). Detection is conservative
 (unsure → not flagged). The switch is datasource `lint_dangerous` > `query.lint_dangerous`
-(default on), via `Query.lint_dangerous_enabled`. `abcql.db.query` has three entry points,
-`execute_query_at_cursor`, `execute_selection` and `execute_buffer` (one batch, stops on first
-error; when any statement is dangerous it shows one upfront prompt listing them — whatever the
-policy, replacing the batch prompt — so declining runs nothing), all of which go through
-`Database.ensure_datasource`. The cursor and single-statement selection then use `Query.run`, the
-single-statement path: readonly guard → confirmation float (policy: datasource `confirm` >
+(default on), via `Query.lint_dangerous_enabled`. The Go Exec-vs-Query choice (`isWriteQuery` in
+`exec.go`, `sqltext.IsExec`: INSERT/UPDATE/DELETE/REPLACE after leading comments) uses the same
+classifier.
+
+`abcql.db.statements` keeps a Lua copy of the scanner (`scan`, `skip_literal`,
+`strip_leading_comments`, `first_keyword`, `at_line`, `split_buffer`) and `dangerous` only for
+the in-process LSP, which calls them synchronously inside request handlers (marked LSP-only;
+removed in M3, see `docs/specs/`). Until then the Lua and Go copies must agree: the cases in
+`tests/abcql/db/statements_spec.lua` are mirrored in `backend/internal/sqltext/*_test.go`.
+`Query.get_statements` (Lua scanner) serves the LSP only.
+
+`abcql.db.query` has three entry points, which each analyse once before any prompt:
+`execute_query_at_cursor` (the buffer with the cursor), `execute_selection` (the selection's
+text) and `execute_buffer` (the whole buffer: one batch, stops on first error; when any statement
+is dangerous it shows one upfront prompt listing them — whatever the policy, replacing the batch
+prompt — so declining runs nothing), all of which go through `Database.ensure_datasource`. They
+analyse with the attached datasource's auto-LIMIT (else the configured one), before the datasource
+is resolved, so a blank cursor or empty buffer never prompts for one. The cursor and
+single-statement selection then use `Query.run(sql, datasource, opts)`, the single-statement path,
+which reuses `opts.analysis` only when it is of exactly `sql` with the datasource's auto-LIMIT
+(else it analyses `sql` as one statement; a single-statement selection runs as written, leading
+comments included): readonly guard → confirmation float (policy: datasource `confirm` >
 `query.confirm`, default only for writes; a dangerous statement always gets the float, with the
 reason in its title, whatever the policy or `opts.confirm`, unless `opts.dangerous_confirmed`;
-a single-statement selection goes through one `Query.run`; a selection holding several statements
-is split with `Statements.scan` and run as one batch like `execute_buffer`) → `UI.set_running` (winbar timer) → auto-LIMIT rewrite →
+a selection holding several statements runs as one batch like `execute_buffer`) →
+`UI.set_running` (winbar timer) → the analysed `limit.sql` →
 `Backend.invoke`
 (handle kept for `Query.cancel`) → `abcql.history` save → `UI.display`. `Query.run` is the
 single-statement path (cursor, single-statement selection); a multi-statement selection and
 `execute_buffer` go through `run_batch` instead: the readonly guard and the up-front
-confirm/dangerous prompt (`run_statements`) and the per-statement auto-LIMIT happen first, then
+confirm/dangerous prompt (`run_statements`, after `Analysis.with_limit` for the resolved
+datasource) and the per-statement auto-LIMIT happen first, then
 one `Query.execute_batch_async` request carries every statement (single connection, see above).
 The response is mapped back: each executed statement is saved to history in order, the last
 result (or the failing statement's error, whose lines get the error status) is displayed with the
@@ -394,7 +427,10 @@ newest, navigation skips it so the first step back shows an older query. Entry i
 
 `abcql.export.registry` is a name → formatter-function registry (`csv`, `tsv`, `json` register
 themselves in `abcql.export.init`); JSON export shells out to `jq` for pretty-printing/escaping and
-is skipped if `jq` isn't installed (surfaced via `:checkhealth abcql`).
+is skipped if `jq` isn't installed (surfaced via `:checkhealth abcql`). The export context's table
+(INSERT/UPDATE formats) comes from `display_opts.tables`, the analysed tables of the statement a
+run shows; a result without them (history replay, tree browse) is analysed on export
+(`Analysis.tables` over the sent SQL).
 
 ### Buffer-scoped, not global, active datasource
 

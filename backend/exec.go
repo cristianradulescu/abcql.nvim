@@ -5,20 +5,19 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cristianradulescu/abcql-backend/internal/sqltext"
 )
 
-// writeQueryRe matches the first keyword of a query to classify INSERT/UPDATE/DELETE
-// as "write" queries (Exec), mirroring the heuristic MySQLAdapter:is_write_query used
-// on the Lua side before this logic moved here.
-var writeQueryRe = regexp.MustCompile(`(?i)^\s*(INSERT|UPDATE|DELETE|REPLACE)\b`)
-
+// isWriteQuery reports whether a statement runs with Exec (INSERT, UPDATE,
+// DELETE, REPLACE, after leading comments), so its affected-row count is
+// reported, rather than with Query.
 func isWriteQuery(sql string) bool {
-	return writeQueryRe.MatchString(sql)
+	return sqltext.IsExec(sql)
 }
 
 // execRequest dispatches the request to the engine it names; an empty engine

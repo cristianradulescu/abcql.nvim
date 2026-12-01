@@ -1,3 +1,4 @@
+local Analysis = require("abcql.db.analysis")
 local Backend = require("abcql.backend")
 local Limit = require("abcql.db.limit")
 local Sessions = require("abcql.db.session")
@@ -127,28 +128,46 @@ function Query.execute_batch(bufnr, datasource, request, statements, callback)
   return Query.execute_batch_async(request, statements, callback)
 end
 
---- Split a buffer into statements, honouring the `query.treesitter` setting.
+--- Whether statements are split with tree-sitter when its `sql` parser is installed (`query.treesitter`)
+--- @return boolean
+local function use_treesitter()
+  local ok, config = pcall(require, "abcql.config")
+  return not ok or type(config.query) ~= "table" or config.query.treesitter ~= false
+end
+
+-- LSP-only: removed when the language server moves to Go (M3). Queries are split by the backend.
+--- Split a buffer into statements with the Lua scanner, honouring the `query.treesitter` setting.
 --- @param bufnr number|nil
 --- @return abcql.Statement[]
 function Query.get_statements(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
-  local ok, config = pcall(require, "abcql.config")
-  local use_ts = not ok or type(config.query) ~= "table" or config.query.treesitter ~= false
-  if use_ts then
+  if use_treesitter() then
     return Statements.split_buffer(bufnr)
   end
   local text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n")
   return Statements.scan(text)
 end
 
---- Extract the SQL statement at the cursor position
---- @param bufnr number|nil Buffer number (defaults to current buffer)
---- @return string The SQL statement text (without trailing semicolon), or "" if none
-function Query.get_query_at_cursor(bufnr)
-  bufnr = bufnr or vim.api.nvim_get_current_buf()
-  local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
-  local stmt = Statements.at_line(Query.get_statements(bufnr), cursor_line)
-  return stmt and stmt.text or ""
+--- An analysis request for a whole buffer: tree-sitter's statements when it parses the buffer
+--- cleanly (and `query.treesitter` allows it), else the text for the backend to split.
+--- @param bufnr number
+--- @return table request
+local function buffer_request(bufnr)
+  if use_treesitter() then
+    local statements = Statements.split_treesitter(bufnr)
+    if statements then
+      return { statements = statements }
+    end
+  end
+  return { text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n") }
+end
+
+--- The auto-LIMIT a buffer's run will most likely use, so the analysis made before its datasource
+--- is resolved can be reused: its attached datasource's, else the configured one.
+--- @param bufnr number
+--- @return number
+local function expected_limit(bufnr)
+  return Limit.for_datasource(require("abcql.db").get_active_datasource(bufnr))
 end
 
 --- Text of the last visual selection in the current buffer
@@ -182,9 +201,9 @@ end
 --- Decide whether a statement needs an interactive confirmation.
 --- Datasource `confirm` overrides the global `query.confirm` policy.
 --- @param datasource Datasource
---- @param sql string
+--- @param is_write boolean Whether the statement (or any statement of a batch) is a write
 --- @return boolean
-function Query.should_confirm(datasource, sql)
+function Query.should_confirm(datasource, is_write)
   local policy = datasource.confirm
   if policy == nil then
     local ok, config = pcall(require, "abcql.config")
@@ -195,7 +214,7 @@ function Query.should_confirm(datasource, sql)
   elseif policy == "always" then
     return true
   end
-  return Statements.is_write(sql)
+  return is_write == true
 end
 
 --- Whether the dangerous-statement lint is on for a datasource: the
@@ -210,31 +229,14 @@ function Query.lint_dangerous_enabled(datasource)
   return not (ok and type(config.query) == "table" and config.query.lint_dangerous == false)
 end
 
---- First statement in `sql` that affects every row (see Statements.dangerous)
---- @param sql string One or more statements
---- @return abcql.DangerousStatement|nil
-function Query.find_dangerous(sql)
-  for _, stmt in ipairs(Statements.scan(sql)) do
-    local danger = Statements.dangerous(stmt.text)
-    if danger then
-      return danger
-    end
-  end
-  return nil
-end
-
 --- Why running these statements would silently COMMIT the buffer's open transaction (persistent
 --- sessions), or nil. Uses the transaction state the server last reported.
 --- @param bufnr number|nil
 --- @param datasource Datasource
---- @param sql string One statement
+--- @param keyword string|nil The statement's `implicit_commit` keyword (see abcql.db.analysis)
 --- @return string|nil reason
-function Query.implicit_commit(bufnr, datasource, sql)
-  if not bufnr or not Sessions.in_transaction(bufnr, datasource) then
-    return nil
-  end
-  local keyword = Statements.implicit_commit(sql)
-  if not keyword then
+function Query.implicit_commit(bufnr, datasource, keyword)
+  if not keyword or not bufnr or not Sessions.in_transaction(bufnr, datasource) then
     return nil
   end
   return string.format(
@@ -344,7 +346,9 @@ end
 --- A statement that would implicitly COMMIT the session's open transaction is confirmed the same way.
 --- `opts.mark` (`abcql.ui.StatusMark`) is the statement's line range, coloured by outcome.
 --- `opts.bufnr` is the buffer whose persistent session runs it (ignored for one-shot datasources).
---- @param opts? { bufnr?: number, confirm?: boolean, dangerous_confirmed?: boolean, mark?: abcql.ui.StatusMark, on_done?: fun(results: QueryResult|nil, err: string|nil) }
+--- `opts.analysis` is the backend's analysis of `sql` when the caller already has it; it is used
+--- only when it is of exactly this text with this datasource's auto-LIMIT, else `sql` is analysed.
+--- @param opts? { bufnr?: number, confirm?: boolean, dangerous_confirmed?: boolean, mark?: abcql.ui.StatusMark, analysis?: abcql.AnalyzedStatement, on_done?: fun(results: QueryResult|nil, err: string|nil) }
 function Query.run(sql, datasource, opts)
   opts = opts or {}
   local UI = require("abcql.ui")
@@ -356,7 +360,25 @@ function Query.run(sql, datasource, opts)
     end
   end
 
-  if Statements.is_blank(sql) then
+  local function refuse(err)
+    Status.done(opts.mark, err)
+    UI.display(err, nil, { query = sql, datasource = datasource })
+    finish(nil, err)
+  end
+
+  -- The facts every decision below is made on: one backend analysis, before any prompt.
+  local limit = Limit.for_datasource(datasource)
+  local stmt = opts.analysis
+  if not (stmt and stmt.text == sql and stmt.auto_limit == limit) then
+    local err
+    stmt, err = Analysis.statement(sql, limit)
+    if err then
+      refuse(err)
+      return
+    end
+  end
+
+  if not stmt then
     vim.notify("abcql: nothing to execute", vim.log.levels.WARN)
     finish(nil, "empty statement")
     return
@@ -368,12 +390,6 @@ function Query.run(sql, datasource, opts)
     return
   end
 
-  local function refuse(err)
-    Status.done(opts.mark, err)
-    UI.display(err, nil, { query = sql, datasource = datasource })
-    finish(nil, err)
-  end
-
   local persistent = opts.bufnr ~= nil and Sessions.mode(datasource) == "persistent"
   local refusal = persistent and Sessions.refusal(datasource)
   if refusal then
@@ -381,7 +397,7 @@ function Query.run(sql, datasource, opts)
     return
   end
 
-  if datasource.readonly and Statements.is_write(sql) then
+  if datasource.readonly and stmt.is_write then
     refuse(string.format("Datasource '%s' is readonly; refusing to run a write statement.", datasource.name))
     return
   end
@@ -395,8 +411,7 @@ function Query.run(sql, datasource, opts)
 
     -- A statement bounded by a LIMIT (its own or the auto-LIMIT) is returned
     -- in full; max_rows only caps statements without one.
-    local limit = Limit.for_datasource(datasource)
-    local sent_sql, limit_status = Limit.apply(sql, limit)
+    local sent_sql, limit_status = stmt.limit.sql, stmt.limit.status
     local exec_opts = limit_status and { max_rows = 0 } or nil
 
     local function on_result(results, err)
@@ -411,12 +426,18 @@ function Query.run(sql, datasource, opts)
 
       local _, history_id = History.save(sql, datasource.name, database, results, err)
 
-      local display_opts = { datasource = datasource, query = sql, sent_query = sent_sql, history_id = history_id }
+      local display_opts = {
+        datasource = datasource,
+        query = sql,
+        sent_query = sent_sql,
+        history_id = history_id,
+        tables = stmt.tables,
+      }
       if err then
         UI.display(err, nil, display_opts)
       else
         UI.display(results, nil, display_opts)
-        Query.after_schema_change(sql, datasource)
+        Query.after_schema_change(stmt, datasource)
       end
       finish(results, err)
     end
@@ -449,12 +470,12 @@ function Query.run(sql, datasource, opts)
   end
 
   -- A statement touching every row is confirmed whatever the policy says.
-  local danger = not opts.dangerous_confirmed and Query.lint_dangerous_enabled(datasource) and Query.find_dangerous(sql)
+  local danger = not opts.dangerous_confirmed and Query.lint_dangerous_enabled(datasource) and stmt.dangerous or nil
+  local commit = not opts.dangerous_confirmed and Query.implicit_commit(opts.bufnr, datasource, stmt.implicit_commit)
     or nil
-  local commit = not opts.dangerous_confirmed and Query.implicit_commit(opts.bufnr, datasource, sql) or nil
   local needs_confirm = opts.confirm
   if needs_confirm == nil then
-    needs_confirm = Query.should_confirm(datasource, sql)
+    needs_confirm = Query.should_confirm(datasource, stmt.is_write)
   end
 
   if needs_confirm or danger or commit then
@@ -472,7 +493,7 @@ function Query.run(sql, datasource, opts)
         datasource.name
       )
     else
-      local kind = Statements.is_write(sql) and "Run write statement" or "Run query"
+      local kind = stmt.is_write and "Run write statement" or "Run query"
       title = string.format("%s on %s?", kind, datasource.name)
     end
     show_confirmation_prompt(sql, title, execute, function()
@@ -483,16 +504,12 @@ function Query.run(sql, datasource, opts)
   end
 end
 
---- Statement keywords that change the schema and invalidate the cached one
-local SCHEMA_KEYWORDS = { CREATE = true, ALTER = true, DROP = true, RENAME = true }
-
---- After a successful DDL statement, refresh the datasource's schema cache
---- (completion, hover, diagnostics) and the tree.
---- @param sql string
+--- After a successful DDL statement (CREATE/ALTER/DROP/RENAME), refresh the datasource's schema
+--- cache (completion, hover, diagnostics) and the tree.
+--- @param stmt abcql.AnalyzedStatement The statement that ran
 --- @param datasource Datasource
-function Query.after_schema_change(sql, datasource)
-  local keyword = Statements.first_keyword(sql)
-  if not keyword or not SCHEMA_KEYWORDS[keyword] then
+function Query.after_schema_change(stmt, datasource)
+  if not stmt.schema_change then
     return
   end
 
@@ -511,12 +528,23 @@ function Query.after_schema_change(sql, datasource)
   end
 end
 
+--- Analyse SQL for a run from the current buffer; an error is reported and gives nil.
+--- @param request table See abcql.db.analysis.run
+--- @return abcql.Analysis|nil
+local function analyze_for_run(request)
+  local analysis, err = Analysis.run(request)
+  if not analysis then
+    vim.notify("abcql: " .. tostring(err), vim.log.levels.ERROR)
+  end
+  return analysis
+end
+
 --- Resolve the buffer's datasource, then run the given SQL.
 --- @param sql string
---- @param opts? table Passed through to Query.run
+--- @param stmt abcql.AnalyzedStatement|nil Its analysis (nil: there is nothing to run)
 --- @param mark? abcql.ui.StatusMark Lines to colour with the run status
-local function run_in_current_buffer(sql, opts, mark)
-  if Statements.is_blank(sql) then
+local function run_in_current_buffer(sql, stmt, mark)
+  if not stmt then
     vim.notify("abcql: no query at cursor", vim.log.levels.WARN)
     return
   end
@@ -525,17 +553,25 @@ local function run_in_current_buffer(sql, opts, mark)
     if not datasource then
       return
     end
-    Query.run(sql, datasource, vim.tbl_extend("force", { mark = mark, bufnr = bufnr }, opts or {}))
+    Query.run(sql, datasource, { mark = mark, bufnr = bufnr, analysis = stmt })
   end)
 end
 
 --- Execute the SQL statement located at the current cursor position
 function Query.execute_query_at_cursor()
   local bufnr = vim.api.nvim_get_current_buf()
-  local stmt = Statements.at_line(Query.get_statements(bufnr), vim.api.nvim_win_get_cursor(0)[1])
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local request = buffer_request(bufnr)
+  request.cursor = { line = cursor[1], col = cursor[2] }
+  request.auto_limit = expected_limit(bufnr)
+  local analysis = analyze_for_run(request)
+  if not analysis then
+    return
+  end
+  local stmt = analysis.statements[analysis.cursor_index or 0]
   run_in_current_buffer(
     stmt and stmt.text or "",
-    nil,
+    stmt,
     stmt and { bufnr = bufnr, start_line = stmt.start_line, end_line = stmt.end_line }
   )
 end
@@ -548,7 +584,7 @@ end
 --- statement is saved to history.
 --- @param bufnr number
 --- @param datasource Datasource
---- @param statements abcql.Statement[]
+--- @param statements abcql.AnalyzedStatement[] Analysed with the datasource's auto-LIMIT
 local function run_batch(bufnr, datasource, statements)
   local UI = require("abcql.ui")
   local History = require("abcql.history")
@@ -578,16 +614,13 @@ local function run_batch(bufnr, datasource, statements)
     UI.display(request_err, nil, { datasource = datasource, query = text, history_id = history_id })
     return
   end
-  local limit = Limit.for_datasource(datasource)
 
   -- A statement bounded by a LIMIT (its own or the auto-LIMIT) is returned in
   -- full; max_rows only caps statements without one.
-  local sent, to_send, limits = {}, {}, {}
+  local sent, to_send = {}, {}
   for i, stmt in ipairs(statements) do
-    local sent_sql, limit_status = Limit.apply(stmt.text, limit)
-    sent[i] = sent_sql
-    limits[i] = limit_status
-    to_send[i] = { sql = sent_sql, max_rows = limit_status and 0 or request.max_rows }
+    sent[i] = stmt.limit.sql
+    to_send[i] = { sql = stmt.limit.sql, max_rows = stmt.limit.status and 0 or request.max_rows }
   end
   local sent_batch = table.concat(sent, ";\n") .. ";"
   local whole = {
@@ -613,8 +646,8 @@ local function run_batch(bufnr, datasource, statements)
 
     local history_id, _
     for i, result in ipairs(results) do
-      if limits[i] == "added" then
-        result.auto_limit = limit
+      if statements[i].limit.status == "added" then
+        result.auto_limit = statements[i].auto_limit
       end
       _, history_id = History.save(statements[i].text, datasource.name, database, result, nil)
     end
@@ -623,6 +656,7 @@ local function run_batch(bufnr, datasource, statements)
     -- An error naming no statement (the process was killed, the connection
     -- failed) can't say how far the batch got, so it covers the whole batch.
     local stmt = statements[failed or #results]
+    local shown = stmt
     local mark = stmt and mark_of(stmt) or whole
     local text = stmt and stmt.text
       or table.concat(
@@ -648,12 +682,13 @@ local function run_batch(bufnr, datasource, statements)
       query = text,
       sent_query = sent_batch,
       history_id = history_id,
+      tables = shown and shown.tables or nil,
     })
 
     -- Without a failing statement any of them may have completed (a DDL one
     -- changes the schema); the check is a no-op for the rest.
     for i = 1, (err and not failed) and #statements or #results do
-      Query.after_schema_change(statements[i].text, datasource)
+      Query.after_schema_change(statements[i], datasource)
     end
     if failed then
       vim.notify(
@@ -673,16 +708,23 @@ end
 --- Run several statements as one batch (see run_batch) after the readonly
 --- guard and the confirmation prompts.
 --- @param bufnr number Buffer whose datasource runs them
---- @param statements abcql.Statement[]
+--- @param statements abcql.AnalyzedStatement[]
 local function run_statements(bufnr, statements)
   require("abcql.db").ensure_datasource(bufnr, function(datasource)
     if not datasource then
       return
     end
 
+    local err
+    statements, err = Analysis.with_limit(statements, Limit.for_datasource(datasource))
+    if not statements then
+      require("abcql.ui").display(err, nil, { datasource = datasource })
+      return
+    end
+
     local writes = 0
     for _, stmt in ipairs(statements) do
-      if Statements.is_write(stmt.text) then
+      if stmt.is_write then
         writes = writes + 1
       end
     end
@@ -711,16 +753,15 @@ local function run_statements(bufnr, statements)
     local dangers = {}
     if Query.lint_dangerous_enabled(datasource) then
       for _, stmt in ipairs(statements) do
-        local danger = Statements.dangerous(stmt.text)
-        if danger then
-          table.insert(dangers, string.format("-- line %d: %s", stmt.start_line, danger.message))
+        if stmt.dangerous then
+          table.insert(dangers, string.format("-- line %d: %s", stmt.start_line, stmt.dangerous.message))
         end
       end
     end
 
     local commits = {}
     for _, stmt in ipairs(statements) do
-      local reason = Query.implicit_commit(bufnr, datasource, stmt.text)
+      local reason = Query.implicit_commit(bufnr, datasource, stmt.implicit_commit)
       if reason then
         table.insert(commits, string.format("-- line %d: %s", stmt.start_line, reason))
       end
@@ -734,8 +775,7 @@ local function run_statements(bufnr, statements)
     for _, stmt in ipairs(statements) do
       table.insert(preview, (stmt.text:gsub("%s+", " ")))
     end
-    local needs_confirm = writes > 0 and Query.should_confirm(datasource, "update")
-      or Query.should_confirm(datasource, "select")
+    local needs_confirm = Query.should_confirm(datasource, writes > 0)
     if #dangers > 0 or #commits > 0 then
       local flags = {}
       if #dangers > 0 then
@@ -769,10 +809,16 @@ function Query.execute_selection()
     vim.notify("abcql: no selection", vim.log.levels.WARN)
     return
   end
-  local statements = Statements.scan(sql)
+  local bufnr = vim.api.nvim_get_current_buf()
+  local analysis = analyze_for_run({ text = sql, auto_limit = expected_limit(bufnr) })
+  if not analysis then
+    return
+  end
+  local statements = analysis.statements
   if #statements <= 1 then
-    run_in_current_buffer(sql, nil, {
-      bufnr = vim.api.nvim_get_current_buf(),
+    -- One statement: the selection runs as written (leading comments included).
+    run_in_current_buffer(sql, statements[1], {
+      bufnr = bufnr,
       start_line = vim.fn.getpos("'<")[2],
       end_line = vim.fn.getpos("'>")[2],
     })
@@ -784,7 +830,7 @@ function Query.execute_selection()
     stmt.start_line = stmt.start_line + offset
     stmt.end_line = stmt.end_line + offset
   end
-  run_statements(vim.api.nvim_get_current_buf(), statements)
+  run_statements(bufnr, statements)
 end
 
 --- Execute every statement in the current buffer as one batch on a single
@@ -792,7 +838,13 @@ end
 --- the last statement.
 function Query.execute_buffer()
   local bufnr = vim.api.nvim_get_current_buf()
-  local statements = Query.get_statements(bufnr)
+  local request = buffer_request(bufnr)
+  request.auto_limit = expected_limit(bufnr)
+  local analysis = analyze_for_run(request)
+  if not analysis then
+    return
+  end
+  local statements = analysis.statements
   if #statements == 0 then
     vim.notify("abcql: no statements in buffer", vim.log.levels.WARN)
     return

@@ -7,14 +7,16 @@ import (
 
 func TestIsWriteQuery(t *testing.T) {
 	cases := map[string]bool{
-		"INSERT INTO users VALUES (1)":  true,
-		"update users set x = 1":        true,
-		"  DELETE FROM users WHERE 1=1": true,
-		"REPLACE INTO users VALUES (1)": true,
-		"SELECT * FROM users":           false,
-		"SHOW TABLES":                   false,
-		"DESCRIBE users":                false,
-		"":                              false,
+		"INSERT INTO users VALUES (1)":   true,
+		"update users set x = 1":         true,
+		"  DELETE FROM users WHERE 1=1":  true,
+		"REPLACE INTO users VALUES (1)":  true,
+		"SELECT * FROM users":            false,
+		"SHOW TABLES":                    false,
+		"DESCRIBE users":                 false,
+		"":                               false,
+		"-- fix\nUPDATE users SET x = 1": true,
+		"/* c */ DELETE FROM users":      true,
 	}
 
 	for query, want := range cases {

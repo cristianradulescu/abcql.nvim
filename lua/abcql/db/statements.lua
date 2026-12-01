@@ -1,4 +1,12 @@
---- SQL statement splitting and classification.
+--- SQL statement splitting in Lua.
+---
+--- Running queries doesn't use this scanner: `abcql-backend analyze` (abcql.db.analysis) splits
+--- and classifies statements. What stays here is `split_treesitter`, whose statements the
+--- query path sends to the backend pre-split, and a Lua copy of the scanner and the dangerous
+--- lint that the in-process language server calls synchronously inside its request handlers.
+---
+--- LSP-only: everything but `split_treesitter` is removed when the language server moves to Go
+--- (M3). Until then it must agree with backend/internal/sqltext (same spec cases).
 ---
 --- The scanner understands single/double-quoted strings, backtick identifiers,
 --- `--`/`#` line comments and `/* */` block comments, so a `;` inside any of
@@ -13,23 +21,6 @@ local M = {}
 ---@field start_line number 1-indexed first line of the statement
 ---@field start_col number 0-based byte column where the statement starts on start_line
 ---@field end_line number 1-indexed last line of the statement
-
---- Keywords that start a statement that only reads data. Everything else is
---- treated as a mutation for confirmation/readonly purposes.
-local READ_KEYWORDS = {
-  SELECT = true,
-  SHOW = true,
-  DESCRIBE = true,
-  DESC = true,
-  EXPLAIN = true,
-  WITH = true,
-  USE = true,
-  HELP = true,
-  VALUES = true,
-  TABLE = true,
-  CHECKSUM = true,
-  ANALYZE = true,
-}
 
 --- Strip leading whitespace and comments from a statement.
 --- @param sql string
@@ -56,61 +47,10 @@ function M.first_keyword(sql)
   return word and word:upper() or nil
 end
 
---- Whether a statement may modify data or schema (anything that is not a
---- plain read such as SELECT/SHOW/DESCRIBE/EXPLAIN).
---- @param sql string
---- @return boolean
-function M.is_write(sql)
-  local keyword = M.first_keyword(sql)
-  if not keyword then
-    return false
-  end
-  return not READ_KEYWORDS[keyword]
-end
-
---- First keywords that make MySQL commit the open transaction before they run (DDL, account
---- statements, BEGIN/START TRANSACTION, LOCK/UNLOCK TABLES).
-local IMPLICIT_COMMIT = {}
-for _, keyword in ipairs({
-  "BEGIN",
-  "START",
-  "CREATE",
-  "ALTER",
-  "DROP",
-  "RENAME",
-  "TRUNCATE",
-  "LOCK",
-  "UNLOCK",
-  "GRANT",
-  "REVOKE",
-}) do
-  IMPLICIT_COMMIT[keyword] = true
-end
-
---- The keyword by which a statement implicitly COMMITs an open transaction: its first keyword when
---- it is one of IMPLICIT_COMMIT (but not CREATE/DROP TEMPORARY TABLE), or `SET autocommit = 1`.
---- @param sql string
---- @return string|nil keyword
-function M.implicit_commit(sql)
-  local keyword = M.first_keyword(sql)
-  if not keyword then
-    return nil
-  end
-  local rest = M.strip_leading_comments(sql):lower()
-  if keyword == "SET" then
-    local value = rest:match("^set%s+[@%w_.]*autocommit%s*=%s*(%w+)")
-    return (value == "1" or value == "on" or value == "true") and "SET autocommit = 1" or nil
-  end
-  if (keyword == "CREATE" or keyword == "DROP") and rest:match("^%a+%s+temporary%s") then
-    return nil
-  end
-  return IMPLICIT_COMMIT[keyword] and keyword or nil
-end
-
 --- Whether a statement contains only whitespace and comments.
 --- @param sql string
 --- @return boolean
-function M.is_blank(sql)
+local function is_blank(sql)
   return M.strip_leading_comments(sql):match("^%s*$") ~= nil
 end
 
@@ -222,10 +162,10 @@ function M.scan(text)
 end
 
 --- Try to split the buffer with tree-sitter. Returns nil when no `sql`
---- parser is available or the parse tree contains errors.
+--- parser is available, the parse tree contains errors or it holds no statement.
 --- @param bufnr number
 --- @return abcql.Statement[]|nil
-local function split_with_treesitter(bufnr)
+function M.split_treesitter(bufnr)
   if not (vim.treesitter and vim.treesitter.language and vim.treesitter.language.add) then
     return nil
   end
@@ -264,7 +204,7 @@ local function split_with_treesitter(bufnr)
       -- Several statements may share a line: keep only this node's columns.
       chunk[1] = chunk[1]:sub(sc + 1)
       local text = table.concat(chunk, "\n"):gsub(";%s*$", ""):gsub("%s+$", "")
-      if not M.is_blank(text) then
+      if not is_blank(text) then
         table.insert(statements, { text = text, start_line = sr + 1, start_col = sc, end_line = er + 1 })
       end
     end
@@ -281,7 +221,7 @@ end
 --- @return abcql.Statement[]
 function M.split_buffer(bufnr)
   bufnr = bufnr or vim.api.nvim_get_current_buf()
-  local statements = split_with_treesitter(bufnr)
+  local statements = M.split_treesitter(bufnr)
   if statements then
     return statements
   end
