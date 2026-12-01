@@ -66,8 +66,8 @@ tree/completion/results UI. `make test` doesn't start it. See `docker/README.md`
 
 ## Architecture
 
-- `backend/` — separate Go module (`abcql-backend`); one `main` package, `go.mod`/`go.sum` at its root, built via `make build` into `bin/abcql-backend` (gitignored). Reads one JSON request from stdin, executes it via `database/sql` (`go-sql-driver/mysql` in `mysql.go`, pure-Go `modernc.org/sqlite` in `sqlite.go`; engine dispatch and the shared query/row-formatting code in `exec.go`), writes one JSON response to stdout, exits. Also usable standalone (see README "Backend" section).
-- `lua/abcql/backend/init.lua` — spawns `bin/abcql-backend` as a one-shot subprocess per query via `vim.system` (`invoke`/`invoke_sync`); resolves the binary path from `config.backend.path` or the plugin's own runtime directory.
+- `backend/` — separate Go module (`abcql-backend`); a `main` package (command dispatch + JSON I/O; one-shot subcommands register in the `commands` map in `main.go`) and engine-independent packages under `backend/internal/`, `go.mod`/`go.sum` at its root, built via `make build` into `bin/abcql-backend` (gitignored). Reads one JSON request from stdin, executes it via `database/sql` (`go-sql-driver/mysql` in `mysql.go`, pure-Go `modernc.org/sqlite` in `sqlite.go`; engine dispatch and the shared query/row-formatting code in `exec.go`), writes one JSON response to stdout, exits. Also usable standalone (see README "Backend" section).
+- `lua/abcql/backend/init.lua` — spawns `bin/abcql-backend` as a one-shot subprocess per query via `vim.system` (`call(command, ...)`/`call_sync`; `invoke`/`invoke_sync` are the `exec` ones), after a once-per-session version handshake (`ensure_compatible`, `version --json`); resolves the binary path from `config.backend.path` or the plugin's own runtime directory.
 - `lua/abcql/init.lua` — plugin entry point
 - `lua/abcql/db/adapter/` — adapter pattern; `mysql.lua` and `sqlite.lua`; adding a DB = new adapter file here **and** a matching engine branch in `execRequest` (`backend/exec.go`) (see CLAUDE.md)
 - `lua/abcql/config.lua` — metatable proxy; do not hold a reference to the internal table directly

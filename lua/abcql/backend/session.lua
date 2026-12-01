@@ -173,7 +173,7 @@ end
 --- @param callback fun(session: abcql.BackendSession|nil, err: string|nil)
 --- @return abcql.BackendSession
 function Session.start(request, callback)
-  local path, path_err = Backend.executable_path()
+  local path, path_err = Backend.command_path("serve")
   local self = Session.new(function() end)
   self.opening = true
   self.pending[0] = function(msg)

@@ -144,6 +144,22 @@ open transaction. There is no daemon, so session state lives only for one batch.
 `Backend.invoke` returns the `vim.system` handle so `abcql.db.query.cancel` can kill a running
 query (reported back as the error string `Query cancelled`).
 
+`invoke`/`invoke_sync` are `Backend.call("exec", ...)`/`call_sync`: `call(command, request,
+callback)` and `call_sync(command, request, timeout_ms)` run any one-shot subcommand with the same
+stdin-JSON/stdout-JSON contract and `parse_result` handling. On the Go side, `main.go`'s `run`
+dispatches `exec`/`serve`/`version` explicitly and everything else through the `commands` registry
+(`func(json.RawMessage) (any, error)`; `runCommand` does the `readRequest`/`writeJSON` I/O and
+turns an error into `{"error"}` with exit status 1), so a new subcommand is one registry entry plus
+one `Backend.call`. Engine-independent logic goes in packages under `backend/internal/` (see its
+`doc.go`), not in `package main`. Before the first spawn, `Backend.command_path` runs the version
+handshake (`Backend.ensure_compatible`): `abcql-backend version --json` (`{version, commands}`)
+once per Neovim session; a binary from another release, or one without the requested command,
+fails every `call` (and `Session.start`) with `abcql-backend is <x>, abcql.nvim is <y>: run "make
+build" in the plugin directory`. The result is cached for the session (a rebuild needs a restart;
+only a missing binary isn't cached), a binary without `--json` is read from its plain `version`
+line (commands `exec`/`serve`/`version`), and a `dev` build is accepted with a one-time notice.
+Specs that stub `vim.system` for one spawn also stub `Backend.ensure_compatible`.
+
 `MySQLAdapter:get_databases`/`get_tables`/`get_columns`/`get_constraints`/`get_indexes` are just
 `INFORMATION_SCHEMA` SQL text run through that same `Query.execute_async`, so schema introspection
 (tree view, LSP completion cache) rides the Go backend for free — no separate code path. They pass

@@ -73,14 +73,124 @@ local function process_timeout(request)
   return (request.timeout_ms or 30000) * (#(request.statements or {}) + 1) + 5000
 end
 
---- Invoke abcql-backend asynchronously with a JSON request.
---- Returns the vim.system handle so callers can cancel the query with
---- `handle:kill()`; a killed process reports the error "Query cancelled".
---- @param request table Request matching the Go backend's protocol (see backend/protocol.go)
+--- The commands a binary that predates `version --json` (1.0.0) has.
+local LEGACY_COMMANDS = { exec = true, serve = true, version = true }
+
+--- Cached result of the version handshake: `{ version, commands }` or `{ err }`. It lives for the
+--- Neovim session (`:AbcqlDatasourceReload` keeps it): a rebuilt binary needs a restart.
+--- @type { version: string|nil, commands: table<string, boolean>|nil, err: string|nil }|nil
+local compat = nil
+
+local REBUILD_HINT = 'run "make build" in the plugin directory'
+
+--- Run `version --json` and compare it with the plugin version.
+--- @param path string
+--- @return { version: string|nil, commands: table<string, boolean>|nil, err: string|nil }
+local function check_compat(path)
+  local ok_run, result = pcall(function()
+    return vim.system({ path, "version", "--json" }, { text = true, timeout = 5000 }):wait()
+  end)
+  if not ok_run then
+    return { err = "abcql-backend version check failed: " .. tostring(result) }
+  end
+
+  local stdout = vim.trim(result.stdout or "")
+  local backend_version, commands
+  local ok_json, decoded = pcall(vim.json.decode, stdout)
+  if ok_json and type(decoded) == "table" and type(decoded.version) == "string" then
+    backend_version = decoded.version
+    commands = {}
+    for _, name in ipairs(type(decoded.commands) == "table" and decoded.commands or {}) do
+      commands[name] = true
+    end
+  else
+    -- A binary from before `version --json` ignores the flag and prints the plain line.
+    backend_version = result.code == 0 and stdout:match("^abcql%-backend%s+(%S+)$") or nil
+    commands = LEGACY_COMMANDS
+  end
+
+  if not backend_version then
+    local detail = vim.trim(result.stderr or "")
+    if detail == "" then
+      detail = "exited with code " .. tostring(result.code)
+    end
+    return { err = string.format("abcql-backend version check failed (%s): %s", detail, REBUILD_HINT) }
+  end
+
+  local plugin_version = require("abcql.version")
+  if backend_version == "dev" then
+    vim.schedule(function()
+      vim.notify(
+        "abcql-backend is a dev build (plain `go build`): not checking it against abcql.nvim " .. plugin_version,
+        vim.log.levels.INFO
+      )
+    end)
+  elseif backend_version ~= plugin_version then
+    return {
+      err = string.format("abcql-backend is %s, abcql.nvim is %s: %s", backend_version, plugin_version, REBUILD_HINT),
+    }
+  end
+  return { version = backend_version, commands = commands }
+end
+
+--- Check, once per Neovim session, that the backend binary comes from the same release as the
+--- plugin (a `dev` build is accepted) and, when `command` is given, that it has that command.
+--- A missing binary is not cached, so building it later works without a restart.
+--- @param command string|nil
+--- @return boolean ok
+--- @return string|nil err
+function M.ensure_compatible(command)
+  if not compat then
+    local path, path_err = M.executable_path()
+    if not path then
+      return false, path_err
+    end
+    compat = check_compat(path)
+  end
+
+  if compat.err then
+    return false, compat.err
+  end
+  if command and not compat.commands[command] then
+    return false,
+      string.format(
+        'abcql-backend %s has no "%s" command, abcql.nvim is %s: %s',
+        compat.version,
+        command,
+        require("abcql.version"),
+        REBUILD_HINT
+      )
+  end
+  return true, nil
+end
+
+--- Path of a backend binary that is compatible with the plugin and has `command`, or the error.
+--- @param command string
+--- @return string|nil path
+--- @return string|nil err
+function M.command_path(command)
+  local path, path_err = M.executable_path()
+  if not path then
+    return nil, path_err
+  end
+  local ok, err = M.ensure_compatible(command)
+  if not ok then
+    return nil, err
+  end
+  return path, nil
+end
+
+--- Run a one-shot backend command asynchronously: `request` is written to its stdin as JSON and
+--- the single JSON object it prints is decoded. A response carrying `error` (other than a
+--- partially failed batch, see `parse_result`) is reported as the error.
+--- Returns the vim.system handle so callers can cancel with `handle:kill()`; a killed process
+--- reports the error "Query cancelled".
+--- @param command string Backend subcommand, e.g. "exec"
+--- @param request table
 --- @param callback fun(response: table|nil, err: string|nil)
 --- @return vim.SystemObj|nil handle
-function M.invoke(request, callback)
-  local path, path_err = M.executable_path()
+function M.call(command, request, callback)
+  local path, path_err = M.command_path(command)
   if not path then
     callback(nil, path_err)
     return nil
@@ -92,7 +202,7 @@ function M.invoke(request, callback)
     return nil
   end
 
-  return vim.system({ path, "exec" }, {
+  return vim.system({ path, command }, {
     stdin = body,
     text = true,
     timeout = process_timeout(request),
@@ -107,12 +217,14 @@ function M.invoke(request, callback)
   end)
 end
 
---- Invoke abcql-backend synchronously (blocking) with a JSON request.
---- @param request table Request matching the Go backend's protocol
+--- Run a one-shot backend command synchronously (blocking). Same contract as `call`.
+--- @param command string
+--- @param request table
+--- @param timeout_ms number|nil Process timeout; defaults to one derived from `request.timeout_ms`
 --- @return table|nil response
 --- @return string|nil err
-function M.invoke_sync(request)
-  local path, path_err = M.executable_path()
+function M.call_sync(command, request, timeout_ms)
+  local path, path_err = M.command_path(command)
   if not path then
     return nil, path_err
   end
@@ -123,14 +235,30 @@ function M.invoke_sync(request)
   end
 
   local result = vim
-    .system({ path, "exec" }, {
+    .system({ path, command }, {
       stdin = body,
       text = true,
-      timeout = process_timeout(request),
+      timeout = timeout_ms or process_timeout(request),
     })
     :wait()
 
   return parse_result(result)
+end
+
+--- Invoke `abcql-backend exec` asynchronously with a JSON request.
+--- @param request table Request matching the Go backend's protocol (see backend/protocol.go)
+--- @param callback fun(response: table|nil, err: string|nil)
+--- @return vim.SystemObj|nil handle
+function M.invoke(request, callback)
+  return M.call("exec", request, callback)
+end
+
+--- Invoke `abcql-backend exec` synchronously (blocking) with a JSON request.
+--- @param request table Request matching the Go backend's protocol
+--- @return table|nil response
+--- @return string|nil err
+function M.invoke_sync(request)
+  return M.call_sync("exec", request)
 end
 
 return M

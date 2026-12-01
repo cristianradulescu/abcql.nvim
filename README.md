@@ -362,6 +362,12 @@ echo '{"engine":"mysql","host":"127.0.0.1","port":3306,"user":"root","database":
 echo '{"engine":"sqlite","database":"/path/to/app.db","sql":"select 1"}' | bin/abcql-backend exec
 ```
 
+`bin/abcql-backend version` prints `abcql-backend X.Y.Z`; `version --json` prints
+`{"version": "X.Y.Z", "commands": [...]}`, the subcommands this binary has. abcql.nvim runs it once
+per Neovim session and refuses to use a binary from another release (`abcql-backend is <x>,
+abcql.nvim is <y>: run "make build" in the plugin directory`); restart Neovim after rebuilding. A
+binary built with plain `go build` reports `dev` and is accepted.
+
 By default, abcql.nvim looks for `bin/abcql-backend` next to the plugin itself. To use a binary built
 elsewhere, set `backend.path` in `setup()`:
 

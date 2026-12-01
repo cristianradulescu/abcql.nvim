@@ -12,6 +12,10 @@
 //
 // "abcql-backend serve" keeps one connection open for a whole session; see
 // session.go.
+//
+// Other one-shot commands are registered in the commands map: each reads one
+// JSON request from stdin and writes one JSON object to stdout, {"error": ...}
+// with exit status 1 on failure. "abcql-backend version --json" lists them.
 package main
 
 import (
@@ -19,42 +23,127 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
+	"strings"
 )
 
 // version is overridable at build time via -ldflags "-X main.version=...".
 var version = "dev"
 
+// command is a one-shot subcommand: it gets the raw JSON request read from
+// stdin and returns the value to encode as the response, or an error that is
+// reported as {"error": ...}.
+type command func(raw json.RawMessage) (any, error)
+
+// commands holds the one-shot subcommands added on top of exec, serve and
+// version. Later milestones register theirs here.
+var commands = map[string]command{}
+
+// builtinCommands are dispatched explicitly by run, outside the registry.
+var builtinCommands = []string{"exec", "serve", "version"}
+
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: abcql-backend <exec|serve|version>")
-		os.Exit(2)
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+// run dispatches one invocation and returns the process exit code.
+func run(args []string, in io.Reader, out, errOut io.Writer) int {
+	if len(args) < 1 {
+		fmt.Fprintf(errOut, "usage: abcql-backend <%s>\n", strings.Join(commandNames(), "|"))
+		return 2
 	}
 
-	switch os.Args[1] {
+	switch args[0] {
 	case "version":
-		fmt.Println("abcql-backend " + version)
+		return runVersion(args[1:], out)
 	case "exec":
-		os.Exit(runExec(os.Stdin, os.Stdout))
+		return runExec(in, out)
 	case "serve":
-		os.Exit(runServe(os.Stdin, os.Stdout, openSession))
-	default:
-		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
-		os.Exit(2)
+		return runServe(in, out, openSession)
 	}
+
+	if cmd, ok := commands[args[0]]; ok {
+		return runCommand(cmd, in, out)
+	}
+	fmt.Fprintf(errOut, "unknown command %q\n", args[0])
+	return 2
+}
+
+// commandNames lists every subcommand, sorted.
+func commandNames() []string {
+	names := append([]string{}, builtinCommands...)
+	for name := range commands {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// versionInfo is the output of "version --json", which abcql.nvim reads to
+// check that the binary matches the plugin and has the commands it needs.
+type versionInfo struct {
+	Version  string   `json:"version"`
+	Commands []string `json:"commands"`
+}
+
+// runVersion prints "abcql-backend <version>" (the format :checkhealth
+// parses), or the versionInfo JSON with --json.
+func runVersion(args []string, out io.Writer) int {
+	if len(args) > 0 && args[0] == "--json" {
+		writeJSON(out, versionInfo{Version: version, Commands: commandNames()})
+		return 0
+	}
+	fmt.Fprintln(out, "abcql-backend "+version)
+	return 0
+}
+
+// errorResponse is what a one-shot command writes when it fails.
+type errorResponse struct {
+	Error string `json:"error"`
+}
+
+// readRequest reads all of in as one JSON value.
+func readRequest(in io.Reader) (json.RawMessage, error) {
+	body, err := io.ReadAll(in)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read request: %w", err)
+	}
+	var raw json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return nil, fmt.Errorf("failed to parse request JSON: %w", err)
+	}
+	return raw, nil
+}
+
+// runCommand runs a registered one-shot command with the request read from
+// in and writes its response (or {"error": ...}) to out.
+func runCommand(cmd command, in io.Reader, out io.Writer) int {
+	raw, err := readRequest(in)
+	if err != nil {
+		writeJSON(out, errorResponse{Error: err.Error()})
+		return 1
+	}
+	resp, err := cmd(raw)
+	if err != nil {
+		writeJSON(out, errorResponse{Error: err.Error()})
+		return 1
+	}
+	writeJSON(out, resp)
+	return 0
 }
 
 // runExec reads a Request from in, executes it, and writes a Response to
 // out. It returns the process exit code (0 on success, 1 on failure) instead
 // of calling os.Exit itself, so it can be exercised from tests.
 func runExec(in io.Reader, out io.Writer) int {
-	body, err := io.ReadAll(in)
+	raw, err := readRequest(in)
 	if err != nil {
-		writeResponse(out, &Response{Error: "failed to read request: " + err.Error()})
+		writeResponse(out, &Response{Error: err.Error()})
 		return 1
 	}
 
 	var req Request
-	if err := json.Unmarshal(body, &req); err != nil {
+	if err := json.Unmarshal(raw, &req); err != nil {
 		writeResponse(out, &Response{Error: "failed to parse request JSON: " + err.Error()})
 		return 1
 	}
@@ -74,8 +163,13 @@ func runExec(in io.Reader, out io.Writer) int {
 }
 
 func writeResponse(out io.Writer, resp *Response) {
+	writeJSON(out, resp)
+}
+
+// writeJSON encodes v as one line of JSON.
+func writeJSON(out io.Writer, v any) {
 	enc := json.NewEncoder(out)
-	if err := enc.Encode(resp); err != nil {
+	if err := enc.Encode(v); err != nil {
 		// Last resort: nothing more we can do if even the error can't be
 		// marshaled.
 		fmt.Fprintln(os.Stderr, "abcql-backend: failed to encode response:", err)

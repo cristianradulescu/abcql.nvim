@@ -9,6 +9,13 @@ breaking change.
 
 ## [Unreleased]
 
+### Changed
+
+- A stale `abcql-backend` (built from another release) is now refused with one message saying to
+  run `make build`, instead of failing in whatever way the mismatch causes. The check runs once
+  per Neovim session, so restart after rebuilding. `abcql-backend version --json` reports the
+  version and the subcommands the binary has.
+
 ## [1.0.0] - 2026-11-13
 
 First stable release. Breaking changes to the public interface (commands, `setup()` options,
