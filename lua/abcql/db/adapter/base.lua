@@ -1,22 +1,15 @@
 ---@alias AdapterConfig { host?: string, port?: number, user?: string, password?: string, secret?: abcql.SecretRef, database?: string, path?: string, options?: table<string, string>, proxy?: string }
 
+--- An engine adapter: which engine a datasource uses and how to build its connection request.
+--- Engine knowledge (introspection SQL, quoting) lives in the backend (backend/internal/dialect);
+--- `escape_identifier`/`escape_value` stay here only until their last callers move (M3, M4).
 ---@class abcql.db.adapter.Adapter
 ---@field config {}
 ---@field ENGINE string|nil Engine identifier sent to abcql-backend (e.g. "mysql"); defaults to "mysql" if unset
----@field get_databases fun(self: abcql.db.adapter.Adapter, callback: fun(databases: table, err: string|nil))
----@field get_tables fun(self: abcql.db.adapter.Adapter, database: string, callback: fun(tables: table, err: string|nil))
----@field get_columns fun(self: abcql.db.adapter.Adapter, database: string, table_name: string, callback: fun(columns: table, err: string|nil))
----@field get_all_columns? fun(self: abcql.db.adapter.Adapter, database: string, callback: fun(columns_by_table: table<string, table>|nil, err: string|nil)) Optional batched column fetch used by the LSP schema cache
----@field get_all_constraints? fun(self: abcql.db.adapter.Adapter, database: string, callback: fun(constraints_by_table: table|nil, err: string|nil)) Optional batched constraint fetch used by hover
 ---@field escape_identifier fun(self: abcql.db.adapter.Adapter, name: string): string
 ---@field escape_value fun(self: abcql.db.adapter.Adapter, value: string): string
 local Adapter = {}
 Adapter.__index = Adapter
-
---- Options for schema introspection queries: never capped by `query.max_rows`,
---- which is meant for result grids -- a truncated INFORMATION_SCHEMA result
---- would silently drop the tables/columns sorted past the cap.
-Adapter.SCHEMA_QUERY_OPTS = { max_rows = 0 }
 
 --- Create a new adapter instance
 --- @param config AdapterConfig Configuration parameters for the adapter
@@ -33,43 +26,6 @@ end
 --- @param callback function Called with (results, error) where results is structured data
 function Adapter:execute_query(query, opts, callback)
   error("execute_query must be implemented by adapter")
-end
-
---- Fetch list of all databases asynchronously
---- @param callback function Called with (databases, error) where databases is array of database names
-function Adapter:get_databases(callback)
-  error("get_databases must be implemented by adapter")
-end
-
---- Fetch list of tables in a database asynchronously
---- @param database string Database name
---- @param callback function Called with (tables, error) where tables is array of table names
-function Adapter:get_tables(database, callback)
-  error("get_tables must be implemented by adapter")
-end
-
---- Fetch list of columns in a table asynchronously
---- @param database string Database name
---- @param table_name string Table name
---- @param callback function Called with (columns, error) where columns is array of {name, type} tables
-function Adapter:get_columns(database, table_name, callback)
-  error("get_columns must be implemented by adapter")
-end
-
---- Fetch constraints for a table asynchronously
---- @param database string Database name
---- @param table_name string Table name
---- @param callback function Called with (constraints, error) where constraints is { primary_key: string[], foreign_keys: {column, ref_table, ref_column}[] }
-function Adapter:get_constraints(database, table_name, callback)
-  error("get_constraints must be implemented by adapter")
-end
-
---- Fetch indexes for a table asynchronously
---- @param database string Database name
---- @param table_name string Table name
---- @param callback function Called with (indexes, error) where indexes is array of { name: string, columns: string[], unique: boolean }
-function Adapter:get_indexes(database, table_name, callback)
-  error("get_indexes must be implemented by adapter")
 end
 
 --- Escape a database identifier (table name, column name, etc.)
@@ -178,6 +134,39 @@ function Adapter:build_backend_request(query, opts)
   end
 
   return request, nil
+end
+
+---@alias abcql.SchemaOp "databases"|"tables"|"columns"|"constraints"|"indexes"|"snapshot"
+
+--- Introspect the schema through `abcql-backend schema` (see its section in README.md for each op's
+--- result): one backend process and connection pool per call, never capped by `query.max_rows`.
+--- `databases` gives `{name, system, qualified}[]`; `tables` (target `database`) `{name, type,
+--- qualified}[]`; `columns` (`database`, `table`) `{name, type, qualified}[]`; `constraints`
+--- `{primary_key, foreign_keys}`; `indexes` `{name, columns, unique}[]`; `snapshot` (optional
+--- `databases`) everything the LSP cache holds, with per-database `errors`.
+--- @param op abcql.SchemaOp
+--- @param target { database?: string, table?: string, databases?: string[] }|nil
+--- @param callback fun(result: any, err: string|nil)
+--- @return vim.SystemObj|nil handle
+function Adapter:schema(op, target, callback)
+  local request, err = self:build_backend_request(nil, { max_rows = 0 })
+  if not request then
+    callback(nil, err)
+    return nil
+  end
+  request.sql = nil
+  request.max_rows = nil
+  request.op = op
+  -- An empty table would encode as `[]`, which the backend can't read as an object
+  request.target = (target and next(target)) and target or vim.empty_dict()
+  -- The backend bounds every step with timeout_ms, so the process itself gets no deadline
+  return require("abcql.backend").call("schema", request, function(response, call_err)
+    if not response then
+      callback(nil, call_err)
+      return
+    end
+    callback(response.result, nil)
+  end, false)
 end
 
 return Adapter

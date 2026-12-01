@@ -6,14 +6,15 @@ describe("LSP client lifecycle", function()
     return {
       name = name,
       adapter = {
-        get_databases = function(_, cb)
-          cb({ "db" }, nil)
-        end,
-        get_tables = function(_, _, cb)
-          cb({ "t" }, nil)
-        end,
-        get_all_columns = function(_, _, cb)
-          cb({ t = { { name = "id", type = "int" } } }, nil)
+        schema = function(_, op, _, cb)
+          assert.are.equal("snapshot", op)
+          cb({
+            databases = { "db" },
+            tables = { db = { "t" } },
+            columns = { ["db.t"] = { { name = "id", type = "int" } } },
+            constraints = {},
+            errors = {},
+          }, nil)
         end,
         escape_identifier = function(_, n)
           return n

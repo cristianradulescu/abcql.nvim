@@ -29,10 +29,11 @@ function Cache.new()
   return self
 end
 
---- Load all schema metadata for a datasource.
---- Uses the adapter's batched `get_all_columns`/`get_all_constraints` when
---- available (one query per database) and falls back to per-table
---- `get_columns` otherwise.
+--- Load all schema metadata for a datasource with one `snapshot` call: the backend lists the
+--- databases and loads each one's tables, columns and key constraints over one connection pool,
+--- a few databases at a time. The cache exists (empty) as soon as this is called. A database whose
+--- tables or columns failed is reported through `callback` (the first one, in database order);
+--- what did load is kept. Constraints are best effort.
 ---@param datasource_name string Name of the datasource
 ---@param adapter abcql.db.adapter.Adapter Database adapter instance
 ---@param callback fun(err: string|nil) Called when loading is complete
@@ -44,120 +45,28 @@ function Cache:load_schema(datasource_name, adapter, callback)
     constraints = {},
     metadata = { loaded_at = os.time() },
   }
-
   local cache = self.caches[datasource_name]
-  local errored = false
 
-  local function fail(msg)
-    if errored then
-      return
-    end
-    errored = true
-    callback(msg)
-  end
-
-  --- Load columns for one database's tables, then call done(err)
-  local function load_columns(db, tables, done)
-    if #tables == 0 then
-      done(nil)
-      return
-    end
-
-    if adapter.get_all_columns then
-      adapter:get_all_columns(db, function(by_table, err)
-        if err then
-          done("Failed to load columns for database '" .. db .. "': " .. err)
-          return
-        end
-        for table_name, columns in pairs(by_table or {}) do
-          cache.columns[db .. "." .. table_name] = columns
-        end
-        for _, table_name in ipairs(tables) do
-          cache.columns[db .. "." .. table_name] = cache.columns[db .. "." .. table_name] or {}
-        end
-        done(nil)
-      end)
-      return
-    end
-
-    local pending = #tables
-    for _, table_name in ipairs(tables) do
-      adapter:get_columns(db, table_name, function(columns, err)
-        if errored then
-          return
-        end
-        if err then
-          done("Failed to load columns for table '" .. db .. "." .. table_name .. "': " .. err)
-          return
-        end
-        cache.columns[db .. "." .. table_name] = columns
-        pending = pending - 1
-        if pending == 0 then
-          done(nil)
-        end
-      end)
-    end
-  end
-
-  --- Load constraints for one database (best effort: errors leave them empty)
-  local function load_constraints(db, done)
-    if not adapter.get_all_constraints then
-      done()
-      return
-    end
-    adapter:get_all_constraints(db, function(by_table, _)
-      for table_name, constraints in pairs(by_table or {}) do
-        cache.constraints[db .. "." .. table_name] = constraints
-      end
-      done()
-    end)
-  end
-
-  adapter:get_databases(function(databases, err)
+  adapter:schema("snapshot", nil, function(snapshot, err)
     if err then
-      fail("Failed to load databases: " .. err)
+      callback("Failed to load databases: " .. err)
       return
     end
+    snapshot = snapshot or {}
+    cache.databases = snapshot.databases or {}
+    cache.tables = snapshot.tables or {}
+    cache.columns = snapshot.columns or {}
+    cache.constraints = snapshot.constraints or {}
+    cache.metadata.loaded_at = snapshot.loaded_at or cache.metadata.loaded_at
 
-    cache.databases = databases or {}
-    local pending_databases = #cache.databases
-    if pending_databases == 0 then
-      callback(nil)
-      return
-    end
-
+    local errors = snapshot.errors or {}
     for _, db in ipairs(cache.databases) do
-      adapter:get_tables(db, function(tables, tables_err)
-        if errored then
-          return
-        end
-        if tables_err then
-          fail("Failed to load tables for database '" .. db .. "': " .. tables_err)
-          return
-        end
-
-        cache.tables[db] = tables or {}
-
-        load_columns(db, cache.tables[db], function(columns_err)
-          if errored then
-            return
-          end
-          if columns_err then
-            fail(columns_err)
-            return
-          end
-          load_constraints(db, function()
-            if errored then
-              return
-            end
-            pending_databases = pending_databases - 1
-            if pending_databases == 0 then
-              callback(nil)
-            end
-          end)
-        end)
-      end)
+      if errors[db] then
+        callback(errors[db])
+        return
+      end
     end
+    callback(nil)
   end)
 end
 

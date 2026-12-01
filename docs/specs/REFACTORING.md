@@ -85,7 +85,7 @@ together (see its spec).
 
 - [x] M0 Backend groundwork
 - [x] M1 SQL analysis in Go
-- [ ] M2 Schema introspection and dialects
+- [x] M2 Schema introspection and dialects
 - [ ] M3 Language server in Go
 - [ ] M4 Export formatting
 - [ ] M5 Keyring access

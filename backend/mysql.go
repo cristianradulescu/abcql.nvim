@@ -59,9 +59,9 @@ func buildDSN(req *Request, network string) string {
 	return b.String()
 }
 
-// execMySQL connects to MySQL, runs the request's SQL, and returns a fully
-// populated Response.
-func execMySQL(req *Request) (*Response, error) {
+// openMySQL opens a connection pool for the request (through its SOCKS
+// proxy, if any). Connecting happens on first use.
+func openMySQL(req *Request) (*sql.DB, error) {
 	network := "tcp"
 	if req.Proxy != nil {
 		var err error
@@ -74,6 +74,16 @@ func execMySQL(req *Request) (*Response, error) {
 	db, err := sql.Open("mysql", buildDSN(req, network))
 	if err != nil {
 		return nil, fmt.Errorf("failed to open connection: %w", err)
+	}
+	return db, nil
+}
+
+// execMySQL connects to MySQL, runs the request's SQL, and returns a fully
+// populated Response.
+func execMySQL(req *Request) (*Response, error) {
+	db, err := openMySQL(req)
+	if err != nil {
+		return nil, err
 	}
 	defer db.Close()
 

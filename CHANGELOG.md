@@ -15,6 +15,10 @@ breaking change.
   implicit-commit detection, auto-LIMIT) runs in `abcql-backend analyze` instead of Lua, so the
   backend and the plugin classify statements the same way. Running a query starts with one quick
   extra backend call (a few milliseconds).
+- Schema loading (completion, hover, diagnostics) takes one `abcql-backend schema` call and one
+  connection pool instead of a backend process and connection per query (1 + 3 per database),
+  which is faster over TLS or a SOCKS proxy and lighter on the server. The datasource tree uses the
+  same command; `abcql-backend schema` is new and documented in the README.
 - A stale `abcql-backend` (built from another release) is now refused with one message saying to
   run `make build`, instead of failing in whatever way the mismatch causes. The check runs once
   per Neovim session, so restart after rebuilding. `abcql-backend version --json` reports the
@@ -25,6 +29,8 @@ breaking change.
 - An `INSERT`/`UPDATE`/`DELETE`/`REPLACE` that starts with a comment (for example a selection
   `-- fix` + `UPDATE ...`) reports its affected-row count: the backend didn't skip leading
   comments when choosing how to run a statement, so it ran it as a query.
+- Schema introspection binds database and table names as query parameters, so names containing a
+  quote or a backslash load in the tree and completion.
 - Exporting as `insert`/`update` after a buffer or multi-statement selection run names the table
   of the statement whose result is shown, instead of looking at every statement of the batch.
 

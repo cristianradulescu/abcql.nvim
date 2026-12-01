@@ -37,36 +37,6 @@ describe("BaseAdapter", function()
         adapter:execute_query("SELECT 1", nil, function() end)
       end, "execute_query must be implemented by adapter")
     end)
-
-    it("get_databases should throw error", function()
-      assert.has_error(function()
-        adapter:get_databases(function() end)
-      end, "get_databases must be implemented by adapter")
-    end)
-
-    it("get_tables should throw error", function()
-      assert.has_error(function()
-        adapter:get_tables("mydb", function() end)
-      end, "get_tables must be implemented by adapter")
-    end)
-
-    it("get_columns should throw error", function()
-      assert.has_error(function()
-        adapter:get_columns("mydb", "mytable", function() end)
-      end, "get_columns must be implemented by adapter")
-    end)
-
-    it("get_constraints should throw error", function()
-      assert.has_error(function()
-        adapter:get_constraints("mydb", "mytable", function() end)
-      end, "get_constraints must be implemented by adapter")
-    end)
-
-    it("get_indexes should throw error", function()
-      assert.has_error(function()
-        adapter:get_indexes("mydb", "mytable", function() end)
-      end, "get_indexes must be implemented by adapter")
-    end)
   end)
 
   describe("default implementations", function()
@@ -171,6 +141,75 @@ describe("BaseAdapter", function()
 
       assert.is_true(notified)
       assert.is_nil(request.proxy)
+    end)
+  end)
+  describe("schema", function()
+    local original_call, calls
+
+    before_each(function()
+      calls = {}
+      original_call = require("abcql.backend").call
+      require("abcql.backend").call = function(command, request, callback, timeout_ms)
+        table.insert(calls, { command = command, request = request, timeout_ms = timeout_ms })
+        callback({ result = { { name = "shop", system = false, qualified = "`shop`" } } }, nil)
+      end
+      package.loaded["abcql.config"] = { query = { max_rows = 50 }, backend = { timeout_ms = 1234 } }
+    end)
+
+    after_each(function()
+      require("abcql.backend").call = original_call
+      package.loaded["abcql.config"] = nil
+    end)
+
+    it("sends the connection request with the op and target to the schema command", function()
+      local result
+      adapter.config.database = "shop"
+      adapter:schema("columns", { database = "shop", table = "orders" }, function(r)
+        result = r
+      end)
+
+      local call = calls[1]
+      assert.are.equal("schema", call.command)
+      assert.are.equal("columns", call.request.op)
+      assert.are.same({ database = "shop", table = "orders" }, call.request.target)
+      assert.are.equal("shop", call.request.database)
+      assert.are.equal(1234, call.request.timeout_ms)
+      assert.is_nil(call.request.sql)
+      assert.is_nil(call.request.max_rows)
+      assert.is_false(call.timeout_ms)
+      assert.are.same({ { name = "shop", system = false, qualified = "`shop`" } }, result)
+    end)
+
+    it("sends a missing target as a JSON object", function()
+      adapter:schema("databases", nil, function() end)
+      assert.are.equal("{}", vim.json.encode(calls[1].request.target))
+    end)
+
+    it("reports a request that can't be built without calling the backend", function()
+      adapter.config.secret = { service = "s", account = "a" }
+      local original_lookup = require("abcql.secret").lookup
+      require("abcql.secret").lookup = function()
+        return nil, "locked"
+      end
+      local err
+      adapter:schema("databases", nil, function(_, e)
+        err = e
+      end)
+      require("abcql.secret").lookup = original_lookup
+      assert.are.equal(0, #calls)
+      assert.is_not_nil(err:find("locked", 1, true))
+    end)
+
+    it("passes the backend error through", function()
+      require("abcql.backend").call = function(_, _, callback)
+        callback(nil, "Access denied")
+      end
+      local result, err = "unset", nil
+      adapter:schema("databases", nil, function(r, e)
+        result, err = r, e
+      end)
+      assert.is_nil(result)
+      assert.are.equal("Access denied", err)
     end)
   end)
 end)

@@ -188,8 +188,10 @@ end
 --- @param command string Backend subcommand, e.g. "exec"
 --- @param request table
 --- @param callback fun(response: table|nil, err: string|nil)
+--- @param timeout_ms number|false|nil Process timeout; nil derives one from `request.timeout_ms`, false
+--- sets none (for a command that bounds each of its steps itself)
 --- @return vim.SystemObj|nil handle
-function M.call(command, request, callback)
+function M.call(command, request, callback, timeout_ms)
   local path, path_err = M.command_path(command)
   if not path then
     callback(nil, path_err)
@@ -202,10 +204,14 @@ function M.call(command, request, callback)
     return nil
   end
 
+  local timeout = timeout_ms
+  if timeout == nil then
+    timeout = process_timeout(request)
+  end
   return vim.system({ path, command }, {
     stdin = body,
     text = true,
-    timeout = process_timeout(request),
+    timeout = timeout or nil,
   }, function(result)
     vim.schedule(function()
       if result.signal and result.signal ~= 0 and (result.stdout == nil or result.stdout == "") then

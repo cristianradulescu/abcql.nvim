@@ -30,6 +30,17 @@ func sqliteDSN(req *Request) string {
 // execSQLite opens the SQLite file named by req.Database, runs the request's
 // SQL, and returns a fully populated Response.
 func execSQLite(req *Request) (*Response, error) {
+	db, err := openSQLite(req)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+
+	return runSQL(db, req, sqliteColumnKind)
+}
+
+// openSQLite opens the SQLite file named by req.Database, which must exist.
+func openSQLite(req *Request) (*sql.DB, error) {
 	if req.Database == "" {
 		return nil, errors.New("sqlite: no database file given")
 	}
@@ -48,9 +59,7 @@ func execSQLite(req *Request) (*Response, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}
-	defer db.Close()
-
-	return runSQL(db, req, sqliteColumnKind)
+	return db, nil
 }
 
 // sqliteColumnKind: the driver returns TEXT values as strings and only BLOB

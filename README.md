@@ -376,6 +376,26 @@ Instead of `text` it takes pre-split `statements` (`[{text, start_line, start_co
 `cursor` (1-indexed line, 0-based byte column) adds the 0-based `cursor_index` of the statement on
 that line (or the next one), and `auto_limit` (`0` = off) is the LIMIT added to a plain SELECT.
 
+`abcql-backend schema` introspects a database: the connection fields of an `exec` request plus an
+`op` and its `target`, answered as `{"result": ...}`:
+
+```sh
+echo '{"engine":"sqlite","database":"/path/to/app.db","op":"columns","target":{"database":"main","table":"orders"}}' \
+  | bin/abcql-backend schema
+```
+
+| `op` | `target` | `result` |
+|---|---|---|
+| `databases` | | `[{name, system, qualified}]` (MySQL: the connection's database and the system schemas) |
+| `tables` | `database` | `[{name, type, qualified}]`, `type` `table` or `view` |
+| `columns` | `database`, `table` | `[{name, type, qualified}]` |
+| `constraints` | `database`, `table` | `{primary_key: [...], foreign_keys: [{column, ref_table, ref_column, constraint}]}` |
+| `indexes` | `database`, `table` | `[{name, columns, unique}]` |
+| `snapshot` | optional `databases` | `{databases, tables, columns, constraints, errors, loaded_at}` for every database |
+
+`qualified` is the name quoted for the engine (`` `db`.`table` `` for MySQL, `"main"."t"` for
+SQLite).
+
 `bin/abcql-backend version` prints `abcql-backend X.Y.Z`; `version --json` prints
 `{"version": "X.Y.Z", "commands": [...]}`, the subcommands this binary has. abcql.nvim runs it once
 per Neovim session and refuses to use a binary from another release (`abcql-backend is <x>,

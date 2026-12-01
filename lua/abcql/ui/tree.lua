@@ -260,25 +260,13 @@ function Tree.get_line_of_node(node)
   return nil
 end
 
---- Fully qualified, escaped name for a database/table/column node
+--- Fully qualified, escaped name for a database/table/column node, as the backend returned it
+--- (`db`, `db`.`table`, `table`.`column`, quoted for the engine)
 --- @param node TreeNode
 --- @return string|nil
 function Tree.qualified_name(node)
-  local datasource = node.metadata.datasource
-  local adapter = datasource and datasource.adapter
-  local function esc(name)
-    if adapter and adapter.escape_identifier then
-      return adapter:escape_identifier(name)
-    end
-    return name
-  end
-
-  if node.type == "database" then
-    return esc(node.metadata.database_name)
-  elseif node.type == "table" then
-    return esc(node.metadata.database_name) .. "." .. esc(node.metadata.table_name)
-  elseif node.type == "column" then
-    return esc(node.metadata.table_name) .. "." .. esc(node.name)
+  if node.type == "database" or node.type == "table" or node.type == "column" then
+    return node.metadata.qualified or node.name
   end
   return nil
 end
@@ -484,7 +472,7 @@ function Tree.load_databases(datasource_node, callback)
     return
   end
 
-  datasource.adapter:get_databases(function(databases, err)
+  datasource.adapter:schema("databases", nil, function(databases, err)
     if err then
       vim.notify("Error loading databases: " .. err, vim.log.levels.ERROR)
       callback(false)
@@ -492,22 +480,20 @@ function Tree.load_databases(datasource_node, callback)
     end
 
     datasource_node.children = {}
-    for _, db_name in ipairs(databases) do
-      local db_node = create_node("database", db_name, datasource_node.level + 1, {
+    for _, db in ipairs(databases or {}) do
+      local db_node = create_node("database", db.name, datasource_node.level + 1, {
         datasource_name = datasource_node.name,
         datasource = datasource,
-        database_name = db_name,
+        database_name = db.name,
+        system = db.system == true,
+        qualified = db.qualified,
       })
       table.insert(datasource_node.children, db_node)
     end
 
     -- system schemas (information_schema, ...) go after the user's own databases
-    local adapter = datasource.adapter
-    local function is_system(name)
-      return adapter.is_system_database ~= nil and adapter:is_system_database(name)
-    end
     table.sort(datasource_node.children, function(a, b)
-      local sa, sb = is_system(a.name), is_system(b.name)
+      local sa, sb = a.metadata.system, b.metadata.system
       if sa ~= sb then
         return sb
       end
@@ -532,7 +518,7 @@ function Tree.load_tables(database_node, callback)
     return
   end
 
-  datasource.adapter:get_tables(database_name, function(tables, err)
+  datasource.adapter:schema("tables", { database = database_name }, function(tables, err)
     if err then
       vim.notify("Error loading tables: " .. err, vim.log.levels.ERROR)
       callback(false)
@@ -540,12 +526,13 @@ function Tree.load_tables(database_node, callback)
     end
 
     database_node.children = {}
-    for _, table_name in ipairs(tables) do
-      local table_node = create_node("table", table_name, database_node.level + 1, {
+    for _, tbl in ipairs(tables or {}) do
+      local table_node = create_node("table", tbl.name, database_node.level + 1, {
         datasource_name = database_node.metadata.datasource_name,
         datasource = datasource,
         database_name = database_name,
-        table_name = table_name,
+        table_name = tbl.name,
+        qualified = tbl.qualified,
       })
       table.insert(database_node.children, table_node)
     end
@@ -574,7 +561,8 @@ function Tree.load_columns(table_node, callback)
     return
   end
 
-  datasource.adapter:get_columns(database_name, table_name, function(columns, err)
+  local target = { database = database_name, table = table_name }
+  datasource.adapter:schema("columns", target, function(columns, err)
     if err then
       vim.notify("Error loading columns: " .. err, vim.log.levels.ERROR)
       callback(false)
@@ -582,13 +570,14 @@ function Tree.load_columns(table_node, callback)
     end
 
     table_node.children = {}
-    for _, column in ipairs(columns) do
+    for _, column in ipairs(columns or {}) do
       local col_node = create_node("column", column.name, table_node.level + 1, {
         datasource_name = table_node.metadata.datasource_name,
         datasource = datasource,
         database_name = database_name,
         table_name = table_name,
         column_type = column.type,
+        qualified = column.qualified,
       })
       table.insert(table_node.children, col_node)
     end
@@ -630,7 +619,8 @@ function Tree.load_constraints(constraints_node, callback)
     return
   end
 
-  datasource.adapter:get_constraints(database_name, table_name, function(constraints, err)
+  local target = { database = database_name, table = table_name }
+  datasource.adapter:schema("constraints", target, function(constraints, err)
     if err then
       vim.notify("Error loading constraints: " .. err, vim.log.levels.ERROR)
       callback(false)
@@ -638,6 +628,7 @@ function Tree.load_constraints(constraints_node, callback)
     end
 
     constraints_node.children = {}
+    constraints = constraints or {}
 
     -- Add primary key node if exists
     if constraints.primary_key and #constraints.primary_key > 0 then
@@ -676,7 +667,8 @@ function Tree.load_indexes(indexes_node, callback)
     return
   end
 
-  datasource.adapter:get_indexes(database_name, table_name, function(indexes, err)
+  local target = { database = database_name, table = table_name }
+  datasource.adapter:schema("indexes", target, function(indexes, err)
     if err then
       vim.notify("Error loading indexes: " .. err, vim.log.levels.ERROR)
       callback(false)
@@ -730,10 +722,8 @@ function Tree.browse_table_data(node, callback)
     return
   end
 
-  -- Build SELECT query with fully qualified table name
-  local escaped_db = datasource.adapter:escape_identifier(database_name)
-  local escaped_table = datasource.adapter:escape_identifier(table_name)
-  local query = string.format("SELECT * FROM %s.%s", escaped_db, escaped_table)
+  -- SELECT from the qualified, escaped name the backend gave the table node
+  local query = "SELECT * FROM " .. (node.metadata.qualified or (database_name .. "." .. table_name))
 
   local Query = require("abcql.db.query")
   local History = require("abcql.history")

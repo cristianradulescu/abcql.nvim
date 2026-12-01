@@ -161,28 +161,42 @@ only a missing binary isn't cached), a binary without `--json` is read from its 
 line (commands `exec`/`serve`/`version`), and a `dev` build is accepted with a one-time notice.
 Specs that stub `vim.system` for one spawn also stub `Backend.ensure_compatible`.
 
-`MySQLAdapter:get_databases`/`get_tables`/`get_columns`/`get_constraints`/`get_indexes` are just
-`INFORMATION_SCHEMA` SQL text run through that same `Query.execute_async`, so schema introspection
-(tree view, LSP completion cache) rides the Go backend for free — no separate code path. They pass
-`Adapter.SCHEMA_QUERY_OPTS` (`max_rows = 0`): the `query.max_rows` cap is for result grids, and
-truncating INFORMATION_SCHEMA would silently drop every table/column sorted past it.
+Engine knowledge lives in `backend/internal/dialect`: per engine (`MySQL`, `SQLite`, picked by
+`dialect.For(engine)`) `QuoteIdent`/`QuoteString`/`IsSystemDatabase` and introspection
+(`Databases`, `Tables`, `Columns`, `AllColumns`, `Constraints`, `AllConstraints`, `Indexes`),
+returning typed values (booleans, not `"NULL"` strings). Names are bound as query parameters,
+never spliced into SQL (only SQLite's schema qualifier is `QuoteIdent`ed). The one-shot `schema`
+command (`backend/schema.go`) takes an exec-style connection request plus `op` and `target` and
+answers `{result}`: `databases` (`[{name, system, qualified}]`: MySQL lists only the connection's
+database plus the system schemas), `tables` (`[{name, type, qualified}]`), `columns`
+(`[{name, type, qualified}]`), `constraints` (`{primary_key, foreign_keys: [{column, ref_table,
+ref_column, constraint}]}`), `indexes` (`[{name, columns, unique}]`) and `snapshot`
+(`dialect.TakeSnapshot`: everything the LSP cache holds, from one pool, 4 databases at a time,
+`errors` by database; see `docs/specs/M2-schema-and-dialects.md` for the exact shapes).
+`qualified` is the escaped name the tree uses: `db`, `db.table`, `table.column`. Introspection is
+never row-capped; each op (each snapshot step) gets `timeout_ms`, so Lua calls it with no process
+timeout (`Backend.call`'s 4th argument `false`). On the Lua side `Adapter:schema(op, target,
+callback)` (`abcql.db.adapter.base`) builds the request with `build_backend_request` and calls
+`Backend.call("schema", ...)`; an empty `target` is sent as `vim.empty_dict()` (an empty Lua table
+encodes as `[]`). The Lua adapters hold no SQL: they are `ENGINE`, request building (SQLite's
+override) and `escape_identifier`/`escape_value`, which stay until their last callers
+(`abcql.db.follow`, `abcql.lsp.server`, `abcql.export.*`) move in M3/M4.
 
-Adding a new database engine now takes two changes: a Lua adapter implementing
-`abcql.db.adapter.base`'s interface (`get_databases`/`get_tables`/`get_columns`,
-`escape_identifier`/`escape_value`, an `ENGINE` string constant) registered via
-`connectionRegistry:register_adapter(scheme, AdapterClass)` in `abcql.db.Database.setup`, *and* a
-matching branch in the Go backend's `execRequest` (`backend/exec.go`) that handles that
-`Request.Engine` value — the backend is the only thing that actually opens a database connection now.
-`exec.go` holds the engine-independent part (`runSQL`: timeout, Exec-vs-Query, row cap, cell
-formatting); an engine file (`mysql.go`, `sqlite.go`) opens the `*sql.DB` and supplies a
-`ColumnType -> columnKind` function telling the formatter which columns are binary (hex `0x…`),
-BIT or DATE.
+Adding a new database engine takes, in Go, a connection opener (`openDB` in `schema.go` and a
+branch in `execRequest` in `backend/exec.go`), a `ColumnType -> columnKind` function and a
+`dialect` implementation; and in Lua, an adapter with an `ENGINE` constant registered via
+`connectionRegistry:register_adapter(scheme, AdapterClass)` in `abcql.db.Database.setup`, plus a
+DSN scheme in `abcql.db.connection.dsn`. The backend is the only thing that opens a database
+connection. `exec.go` holds the engine-independent part (`runSQL`: timeout, Exec-vs-Query, row
+cap, cell formatting); an engine file (`mysql.go`, `sqlite.go`) opens the `*sql.DB`
+(`openMySQL`/`openSQLite`) and supplies a `ColumnType -> columnKind` function telling the
+formatter which columns are binary (hex `0x…`), BIT or DATE.
 
 SQLite (`sqlite://<path>`, `abcql.db.adapter.sqlite`) is file-based: `abcql.db.connection.dsn`
 special-cases schemes in `FILE_SCHEMES`, resolving the path (`~`, relative to cwd) into
 `config.path` and setting `config.database = "main"` (the SQLite schema name) so the tree, LSP
 cache and qualified names work unchanged; `SQLiteAdapter:build_backend_request` sends the path as
-the request's `database`. Schema introspection uses the `pragma_table_info`/`pragma_foreign_key_list`/
+the request's `database`. Its dialect introspects with the `pragma_table_info`/`pragma_foreign_key_list`/
 `pragma_index_list` table-valued functions. The backend refuses a missing file (SQLite would
 silently create it), enables `foreign_keys`, and sets a busy timeout. `abcql.config.editor` skips
 the password/keyring and proxy prompts for file DSNs.
@@ -278,10 +292,10 @@ detach, and the client stops when its last buffer detaches. Code actions carry `
 INSERT template) applied by the client. The server resolves buffers from `textDocument.uri`, so
 buffers must be named for URIs to round-trip (tests name theirs with `tempname() .. ".sql"`).
 
-Schema (databases/tables/columns/constraints) is fetched from the adapter and cached per-datasource
-in `abcql.lsp.cache` before the client starts, using the adapter's batched `get_all_columns` /
-`get_all_constraints` (one query per database) when present and per-table `get_columns` otherwise;
-lookups are case-insensitive via `Cache:find_table`. `:AbcqlSchemaRefresh` clears and reloads the
+Schema (databases/tables/columns/constraints) is cached per-datasource in `abcql.lsp.cache` before
+the client starts, from one `adapter:schema("snapshot")` call (`Cache:load_schema`; the empty cache
+exists from the start, the first failed database in order is the load's error and what did load is
+kept, constraints are best effort); lookups are case-insensitive via `Cache:find_table`. `:AbcqlSchemaRefresh` clears and reloads the
 cache, and `Query.after_schema_change` does the same automatically after a successful
 CREATE/ALTER/DROP/RENAME. All context detection is statement-scoped: `Server:statement_at` uses
 `abcql.db.statements` to hand `abcql.lsp.parser` the current statement (text before the cursor for

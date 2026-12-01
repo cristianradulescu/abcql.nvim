@@ -3,6 +3,31 @@ local Cache = require("abcql.lsp.cache")
 describe("Cache", function()
   local cache
 
+  --- An adapter whose `schema("snapshot")` answers `snapshot` (or `err`)
+  local function snapshot_adapter(snapshot, err)
+    return {
+      requested = {},
+      schema = function(self, op, target, callback)
+        table.insert(self.requested, { op = op, target = target })
+        if err then
+          callback(nil, err)
+        else
+          callback(
+            vim.tbl_extend("keep", snapshot or {}, {
+              databases = {},
+              tables = {},
+              columns = {},
+              constraints = {},
+              errors = {},
+              loaded_at = 1700000000,
+            }),
+            nil
+          )
+        end
+      end,
+    }
+  end
+
   before_each(function()
     cache = Cache.new()
   end)
@@ -25,11 +50,7 @@ describe("Cache", function()
 
     it("should return true after loading schema", function()
       -- Create a minimal mock adapter
-      local mock_adapter = {
-        get_databases = function(_, callback)
-          callback({}, nil)
-        end,
-      }
+      local mock_adapter = snapshot_adapter()
 
       cache:load_schema("test_ds", mock_adapter, function() end)
       assert.is_true(cache:has_cache("test_ds"))
@@ -43,14 +64,7 @@ describe("Cache", function()
     end)
 
     it("should return databases after loading", function()
-      local mock_adapter = {
-        get_databases = function(_, callback)
-          callback({ "db1", "db2" }, nil)
-        end,
-        get_tables = function(_, _, callback)
-          callback({}, nil)
-        end,
-      }
+      local mock_adapter = snapshot_adapter({ databases = { "db1", "db2" }, tables = { db1 = {}, db2 = {} } })
 
       cache:load_schema("test_ds", mock_adapter, function()
         local databases = cache:get_databases("test_ds")
@@ -137,11 +151,7 @@ describe("Cache", function()
     end)
 
     it("should return metadata after loading", function()
-      local mock_adapter = {
-        get_databases = function(_, callback)
-          callback({}, nil)
-        end,
-      }
+      local mock_adapter = snapshot_adapter()
 
       cache:load_schema("test_ds", mock_adapter, function()
         local metadata = cache:get_metadata("test_ds")
@@ -154,11 +164,7 @@ describe("Cache", function()
 
   describe("load_schema", function()
     it("should handle empty databases list", function()
-      local mock_adapter = {
-        get_databases = function(_, callback)
-          callback({}, nil)
-        end,
-      }
+      local mock_adapter = snapshot_adapter()
 
       local callback_called = false
       cache:load_schema("test_ds", mock_adapter, function(err)
@@ -170,11 +176,7 @@ describe("Cache", function()
     end)
 
     it("should handle database loading error", function()
-      local mock_adapter = {
-        get_databases = function(_, callback)
-          callback(nil, "Connection failed")
-        end,
-      }
+      local mock_adapter = snapshot_adapter(nil, "Connection failed")
 
       local callback_called = false
       cache:load_schema("test_ds", mock_adapter, function(err)
@@ -187,60 +189,52 @@ describe("Cache", function()
     end)
   end)
 
-  describe("batched loading", function()
-    it("uses get_all_columns and get_all_constraints when the adapter has them", function()
-      local per_table_calls = 0
-      local adapter = {
-        get_databases = function(_, cb)
-          cb({ "db" }, nil)
-        end,
-        get_tables = function(_, _, cb)
-          cb({ "a", "b" }, nil)
-        end,
-        get_columns = function()
-          per_table_calls = per_table_calls + 1
-        end,
-        get_all_columns = function(_, db, cb)
-          assert.are.equal("db", db)
-          cb({ a = { { name = "id", type = "int" } } }, nil)
-        end,
-        get_all_constraints = function(_, _, cb)
-          cb({ a = { primary_key = { "id" }, foreign_keys = {} } }, nil)
-        end,
-      }
+  describe("snapshot loading", function()
+    it("fills the cache from one snapshot call", function()
+      local adapter = snapshot_adapter({
+        databases = { "db" },
+        tables = { db = { "a", "b" } },
+        columns = { ["db.a"] = { { name = "id", type = "int" } }, ["db.b"] = {} },
+        constraints = { ["db.a"] = { primary_key = { "id" }, foreign_keys = {} } },
+      })
       local done = false
       cache:load_schema("ds", adapter, function(err)
         assert.is_nil(err)
         done = true
       end)
       assert.is_true(done)
-      assert.are.equal(0, per_table_calls)
+      assert.are.same({ { op = "snapshot", target = nil } }, adapter.requested)
+      assert.are.same({ "db" }, cache:get_databases("ds"))
+      assert.are.same({ "a", "b" }, cache:get_tables("ds", "db"))
       assert.are.same({ { name = "id", type = "int" } }, cache:get_columns("ds", "db", "a"))
       assert.are.same({}, cache:get_columns("ds", "db", "b"))
       assert.are.same({ "id" }, cache:get_constraints("ds", "db", "a").primary_key)
+      assert.is_nil(cache:get_constraints("ds", "db", "b"))
+      assert.are.equal(1700000000, cache:get_metadata("ds").loaded_at)
     end)
 
-    it("tolerates constraint errors", function()
-      local adapter = {
-        get_databases = function(_, cb)
-          cb({ "db" }, nil)
-        end,
-        get_tables = function(_, _, cb)
-          cb({ "a" }, nil)
-        end,
-        get_all_columns = function(_, _, cb)
-          cb({ a = {} }, nil)
-        end,
-        get_all_constraints = function(_, _, cb)
-          cb(nil, "denied")
-        end,
-      }
-      local err_seen = "unset"
+    it("reports the first failed database in order and keeps what loaded", function()
+      local adapter = snapshot_adapter({
+        databases = { "a", "b", "c" },
+        tables = { a = { "t" } },
+        columns = { ["a.t"] = { { name = "x", type = "int" } } },
+        errors = {
+          c = "Failed to load tables for database 'c': boom",
+          b = "Failed to load columns for database 'b': denied",
+        },
+      })
+      local err_seen
       cache:load_schema("ds", adapter, function(err)
         err_seen = err
       end)
-      assert.is_nil(err_seen)
-      assert.is_nil(cache:get_constraints("ds", "db", "a"))
+      assert.are.equal("Failed to load columns for database 'b': denied", err_seen)
+      assert.are.same({ { name = "x", type = "int" } }, cache:get_columns("ds", "a", "t"))
+    end)
+
+    it("exists empty while the snapshot loads", function()
+      cache:load_schema("ds", { schema = function() end }, function() end)
+      assert.is_true(cache:has_cache("ds"))
+      assert.are.same({}, cache:get_databases("ds"))
     end)
   end)
 

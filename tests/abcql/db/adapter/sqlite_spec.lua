@@ -1,5 +1,4 @@
 local SQLiteAdapter = require("abcql.db.adapter.sqlite")
-local Query = require("abcql.db.query")
 
 describe("SQLiteAdapter", function()
   local adapter
@@ -25,99 +24,6 @@ describe("SQLiteAdapter", function()
 
     it("doubles single quotes in values", function()
       assert.are.equal("O''Brien", adapter:escape_value("O'Brien"))
-    end)
-  end)
-
-  describe("schema queries", function()
-    local original_execute_async
-    local executed
-    local sent_opts
-    local rows
-
-    before_each(function()
-      executed = {}
-      sent_opts = {}
-      rows = {}
-      original_execute_async = Query.execute_async
-      Query.execute_async = function(_, sql, callback, opts)
-        table.insert(executed, sql)
-        table.insert(sent_opts, opts or {})
-        callback({ rows = rows }, nil)
-      end
-    end)
-
-    after_each(function()
-      Query.execute_async = original_execute_async
-    end)
-
-    it("are never capped by query.max_rows", function()
-      adapter:get_all_columns("main", function() end)
-      assert.are.equal(0, sent_opts[1].max_rows)
-    end)
-
-    it("lists schemas without temp", function()
-      rows = { { "main" } }
-      local result
-      adapter:get_databases(function(databases)
-        result = databases
-      end)
-      assert.are.same({ "main" }, result)
-      assert.matches("pragma_database_list", executed[1])
-    end)
-
-    it("escapes the table name in get_columns", function()
-      rows = { { "id", "INTEGER" }, { "note", "NULL" } }
-      local result
-      adapter:get_columns("main", "o'rders", function(columns)
-        result = columns
-      end)
-      assert.matches("pragma_table_info%('o''rders', 'main'%)", executed[1])
-      assert.are.same({ name = "id", type = "INTEGER" }, result[1])
-    end)
-
-    it("groups primary and composite foreign keys by table", function()
-      rows = {
-        { "lines", "order_id", "PRIMARY KEY", "NULL", "NULL", "PRIMARY", "0", "1" },
-        { "lines", "line", "PRIMARY KEY", "NULL", "NULL", "PRIMARY", "0", "2" },
-        { "lines", "order_id", "FOREIGN KEY", "orders", "id", "lines_fk0", "1", "0" },
-        { "lines", "shop_id", "FOREIGN KEY", "orders", "shop_id", "lines_fk0", "1", "1" },
-        { "notes", "ref", "FOREIGN KEY", "keyless", "NULL", "notes_fk0", "1", "0" },
-      }
-      local result
-      adapter:get_all_constraints("main", function(by_table)
-        result = by_table
-      end)
-      assert.are.same({ "order_id", "line" }, result.lines.primary_key)
-      assert.are.equal(2, #result.lines.foreign_keys)
-      assert.are.equal("lines_fk0", result.lines.foreign_keys[2].constraint)
-      -- A foreign key whose target column can't be resolved is dropped
-      assert.are.same({}, result.notes.foreign_keys)
-    end)
-
-    it("groups index columns in order and reads uniqueness", function()
-      rows = {
-        { "idx_a", "x", "0" },
-        { "idx_a", "y", "0" },
-        { "idx_expr", "NULL", "1" },
-      }
-      local result
-      adapter:get_indexes("main", "t", function(indexes)
-        result = indexes
-      end)
-      assert.are.same({ name = "idx_a", columns = { "x", "y" }, unique = false }, result[1])
-      assert.are.same({ name = "idx_expr", columns = { "<expr>" }, unique = true }, result[2])
-    end)
-
-    it("passes query errors through", function()
-      Query.execute_async = function(_, _, callback)
-        callback(nil, "no such table")
-      end
-      local result, err
-      adapter:get_tables("main", function(tables, e)
-        result, err = tables, e
-      end)
-      assert.is_nil(result)
-      assert.are.equal("no such table", err)
     end)
   end)
 end)
@@ -162,39 +68,43 @@ describe_backend("SQLiteAdapter with abcql-backend", function()
     vim.fn.delete(path)
   end)
 
-  it("introspects tables, columns, constraints and indexes", function()
-    assert.are.same(
-      { "main" },
-      await(function(cb)
-        adapter:get_databases(cb)
+  it("introspects through the backend's schema command", function()
+    local function schema(op, target)
+      local result, err = await(function(cb)
+        adapter:schema(op, target, cb)
       end)
-    )
+      assert.is_nil(err)
+      return result
+    end
+
+    assert.are.same({ { name = "main", system = false, qualified = '"main"' } }, schema("databases"))
     assert.are.same(
       { "customers", "orders" },
-      await(function(cb)
-        adapter:get_tables("main", cb)
-      end)
+      vim.tbl_map(function(t)
+        return t.name
+      end, schema("tables", { database = "main" }))
     )
-
-    local columns = await(function(cb)
-      adapter:get_all_columns("main", cb)
-    end)
-    assert.are.same({ name = "placed", type = "DATE" }, columns.orders[3])
-
-    local constraints = await(function(cb)
-      adapter:get_all_constraints("main", cb)
-    end)
-    assert.are.same({ "id" }, constraints.orders.primary_key)
-    -- `REFERENCES customers` without a column resolves to the parent's primary key
     assert.are.same(
-      { column = "customer_id", ref_table = "customers", ref_column = "id", constraint = "orders_fk0" },
-      constraints.orders.foreign_keys[1]
+      { name = "placed", type = "DATE", qualified = '"orders"."placed"' },
+      schema("columns", { database = "main", table = "orders" })[3]
+    )
+    -- `REFERENCES customers` without a column resolves to the parent's primary key
+    assert.are.same({
+      primary_key = { "id" },
+      foreign_keys = {
+        { column = "customer_id", ref_table = "customers", ref_column = "id", constraint = "orders_fk0" },
+      },
+    }, schema("constraints", { database = "main", table = "orders" }))
+    assert.are.same(
+      { { name = "idx_orders_placed", columns = { "placed", "customer_id" }, unique = false } },
+      schema("indexes", { database = "main", table = "orders" })
     )
 
-    local indexes = await(function(cb)
-      adapter:get_indexes("main", "orders", cb)
-    end)
-    assert.are.same({ name = "idx_orders_placed", columns = { "placed", "customer_id" }, unique = false }, indexes[1])
+    local snapshot = schema("snapshot")
+    assert.are.same({ "main" }, snapshot.databases)
+    assert.are.same({ "customers", "orders" }, snapshot.tables.main)
+    assert.are.same({ name = "placed", type = "DATE" }, snapshot.columns["main.orders"][3])
+    assert.are.same({ "id" }, snapshot.constraints["main.orders"].primary_key)
   end)
 
   it("runs queries against the file, rendering blobs as hex", function()

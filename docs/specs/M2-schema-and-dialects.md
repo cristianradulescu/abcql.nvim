@@ -65,6 +65,32 @@ Request: the usual connection fields (same as `exec`: `engine`, `host`, `port`, 
   matching today's per-database error messages.
 - No `max_rows` cap: introspection is never truncated (today's `SCHEMA_QUERY_OPTS`).
 
+#### Result shapes (recorded from the Lua adapters, step 1)
+
+What the adapters returned before M2, and what each op returns now (every op answers
+`{"result": ...}`; lists are never `null`):
+
+| Lua method (before) | Returned | `schema` op (after) |
+|---|---|---|
+| `get_databases` | `string[]`: MySQL `SHOW DATABASES` filtered to the connection's database plus `information_schema`, `performance_schema`, `mysql`, `sys`; SQLite `pragma_database_list` without `temp`, by `seq` | `databases`: `[{name, system, qualified}]`, same filter and order |
+| `get_tables(db)` | `string[]`: MySQL `INFORMATION_SCHEMA.TABLES` (unordered); SQLite `sqlite_master` tables and views, not `sqlite_*`, by name | `tables`: `[{name, type, qualified}]`, `type` `"table"` or `"view"`, ordered by name |
+| `get_columns(db, t)` | `[{name, type}]` (SQLite by `cid`) | `columns`: `[{name, type, qualified}]` in ordinal order; `qualified` is `table.column` |
+| `get_all_columns(db)` | `{table: [{name, type}]}` by ordinal position | snapshot `columns` |
+| `get_constraints(db, t)` | `{primary_key: string[], foreign_keys: [{column, ref_table, ref_column, constraint}]}`; a SQLite FK without a target column references the parent's single-column primary key; SQLite names FKs `<table>_fk<id>` | `constraints`: same object |
+| `get_all_constraints(db)` | `{table: {primary_key, foreign_keys}}`, an entry for every table with any key constraint | snapshot `constraints` |
+| `get_indexes(db, t)` | `[{name, columns: string[], unique: boolean}]` by name then column position; a SQLite expression column is `"<expr>"` | `indexes`: same |
+
+`qualified` is the escaped name the tree yanks and browses: `` `db` `` for a database,
+`` `db`.`table` `` for a table, `` `table`.`column` `` for a column (MySQL backticks, SQLite
+double quotes).
+
+`snapshot` answers `{databases: string[], tables: {db: string[]}, columns: {"db.table": [{name,
+type}]}, constraints: {"db.table": {primary_key, foreign_keys}}, errors: {db: message},
+loaded_at}`. Every listed table has a `columns` entry. A database whose tables or columns fail to
+load gets the message the Lua loader used (`Failed to load tables for database 'db': ...`,
+`Failed to load columns for database 'db': ...`) in `errors`; constraint errors are ignored (best
+effort, as before). A failure to list the databases fails the whole op.
+
 ### Lua
 
 - `Adapter:schema(op, target, callback)` in `adapter/base.lua` builds the request with the existing
