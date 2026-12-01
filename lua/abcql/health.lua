@@ -54,18 +54,12 @@ local function check_core_dependencies()
 
   M.check_backend_binary()
 
-  if vim.fn.executable("jq") == 1 then
-    health.ok("jq is available (JSON export enabled)")
-  else
-    health.warn("jq is not available (JSON export disabled)", {
-      "Install jq to use :AbcqlExport json.",
-    })
+  -- language.add returns nil (rather than raising) on some versions when there is no parser
+  local has_ts_sql = false
+  if vim.treesitter and vim.treesitter.language and vim.treesitter.language.add then
+    local loaded, added = pcall(vim.treesitter.language.add, "sql")
+    has_ts_sql = loaded and added and true or false
   end
-
-  local has_ts_sql = vim.treesitter
-    and vim.treesitter.language
-    and vim.treesitter.language.add
-    and pcall(vim.treesitter.language.add, "sql")
   if has_ts_sql then
     health.ok("tree-sitter sql parser found (used for statement boundaries when it parses cleanly)")
   else

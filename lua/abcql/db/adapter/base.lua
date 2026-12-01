@@ -1,13 +1,10 @@
 ---@alias AdapterConfig { host?: string, port?: number, user?: string, password?: string, secret?: abcql.SecretRef, database?: string, path?: string, options?: table<string, string>, proxy?: string }
 
 --- An engine adapter: which engine a datasource uses and how to build its connection request.
---- Engine knowledge (introspection SQL, quoting) lives in the backend (backend/internal/dialect);
---- `escape_identifier`/`escape_value` stay here only until their last callers (the exports) move (M4).
+--- Engine knowledge (introspection SQL, quoting) lives in the backend (backend/internal/dialect).
 ---@class abcql.db.adapter.Adapter
 ---@field config {}
 ---@field ENGINE string|nil Engine identifier sent to abcql-backend (e.g. "mysql"); defaults to "mysql" if unset
----@field escape_identifier fun(self: abcql.db.adapter.Adapter, name: string): string
----@field escape_value fun(self: abcql.db.adapter.Adapter, value: string): string
 local Adapter = {}
 Adapter.__index = Adapter
 
@@ -26,20 +23,6 @@ end
 --- @param callback function Called with (results, error) where results is structured data
 function Adapter:execute_query(query, opts, callback)
   error("execute_query must be implemented by adapter")
-end
-
---- Escape a database identifier (table name, column name, etc.)
---- @param name string The identifier to escape
---- @return string The escaped identifier
-function Adapter:escape_identifier(name)
-  return name
-end
-
---- Escape a value for use in SQL queries
---- @param value string The value to escape
---- @return string The escaped value
-function Adapter:escape_value(value)
-  return value
 end
 
 --- Parse a SOCKS proxy URL into components

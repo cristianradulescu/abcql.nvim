@@ -103,6 +103,8 @@ func TestFollowSQL(t *testing.T) {
 			"SELECT * FROM `Customers` WHERE `id` = 42", ""},
 		{"quoted string", "shop", "SELECT * FROM order_items", []string{"order_id", "customer_code"}, 1, []any{"1", "O'Brien"},
 			"SELECT * FROM `Customers` WHERE `code` = 'O''Brien'", ""},
+		{"backslash can't end the literal", "shop", "SELECT * FROM order_items", []string{"order_id", "customer_code"}, 1,
+			[]any{"1", `\' OR 1=1 -- `}, "SELECT * FROM `Customers` WHERE `code` = '\\\\'' OR 1=1 -- '", ""},
 		{"composite key", "shop", "SELECT * FROM invoices", []string{"order_id", "line"}, 0, []any{"5", "2"},
 			"SELECT * FROM `order_items` WHERE `order_id` = 5 AND `line` = 2", ""},
 		{"other database", "other", "SELECT * FROM orders", []string{"id", "customer_id"}, 1, []any{"7", "42"},

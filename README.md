@@ -396,6 +396,17 @@ echo '{"engine":"sqlite","database":"/path/to/app.db","op":"columns","target":{"
 `qualified` is the name quoted for the engine (`` `db`.`table` `` for MySQL, `"main"."t"` for
 SQLite).
 
+`abcql-backend export` formats results (the formats of [Exporting Query Results](#exporting-query-results)):
+`{"format", "headers", "rows", "engine", "table", "key_columns"}` (rows of strings, `null` for no
+value; `engine` picks identifier and string quoting for `insert`/`update`; `key_columns` are the
+0-based `WHERE` columns of `update`) answers `{"lines", "extension", "charwise"}`, and
+`{"op": "list"}` lists the formats with their description and file extension:
+
+```sh
+echo '{"format":"insert","headers":["id","name"],"rows":[["1","Ann"]],"engine":"mysql","table":"users"}' \
+  | bin/abcql-backend export
+```
+
 `abcql-backend lsp` is the SQL language server (LSP over stdio, see
 [SQL Language Features](#sql-language-features-built-in-lsp)). It reads its connection from the
 file named by `ABCQL_CONNECTION_FILE` (an `exec`-style request without `sql`), which it deletes
@@ -641,7 +652,6 @@ Run Neovim's built-in healthcheck for abcql:
 It validates:
 
 - The `abcql-backend` binary is present, runnable, and built from the same version as the plugin
-- Optional JSON export dependency (`jq`)
 - Optional tree-sitter `sql` parser (used for statement boundaries when present)
 - Datasource config structure
 - Linux keyring secret configuration and lookup (`secret-tool`) when `secret` refs are configured
@@ -685,7 +695,7 @@ After executing a query and viewing results, you can export them to various form
 
 #### User Commands
 
-- `:AbcqlExport [format]` - Export current results to a file (then asks whether to open it in the editor); `format` is any registered export format (`csv`, `tsv`, `json`, `values`, `rows`, `markdown`, `insert`, `update`; `json` requires `jq` installed). Without a `format`, a picker lists the available ones
+- `:AbcqlExport [format]` - Export current results to a file (then asks whether to open it in the editor); `format` is any registered export format (`csv`, `tsv`, `json`, `values`, `rows`, `markdown`, `insert`, `update`). Without a `format`, a picker lists the available ones
 
 - `:AbcqlExportCopy [format]` - Copy current results to the clipboard (`+` and unnamed registers) instead of a file; `format` is any registered export format; without one, a picker asks for it
 
@@ -706,7 +716,7 @@ Files are saved to your current working directory with auto-generated names like
 **Values (column as a list)**
 - One column, as a single comma-separated line for pasting into `IN (...)`, e.g. `1, 2, 3` or `'a', 'it''s'`
 - Meant for a single column: yank it with `yC` and pick `values`. Applied to a row or the whole result it lists every value
-- Numbers are left bare when every value is numeric (no leading zeros), otherwise all values are single-quoted
+- Numbers are left bare when every value is numeric (no leading zeros), otherwise all values are quoted as string literals for the datasource's engine (like `insert`; MySQL also doubles backslashes)
 - NULLs are skipped; honors the current sort/filter
 - Copied inline (charwise), so it pastes in the middle of a line
 
@@ -732,7 +742,6 @@ Files are saved to your current working directory with auto-generated names like
 - Values are quoted like in `insert`; files are written as `.sql`; honors the current sort/filter. Needs at least one column left to set
 
 **JSON**
-- Array of objects format
-- Pretty-printed using `jq` (must be installed)
-- Special characters properly escaped
-- Null values preserved
+- Array of objects, keys in column order, indented by two spaces
+- Values are strings, as shown; special characters (and odd column names) are escaped, so the file is always valid JSON
+- A column name that repeats (a join) appears once, with the last such column's value

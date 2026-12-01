@@ -178,9 +178,10 @@ never row-capped; each op (each snapshot step) gets `timeout_ms`, so Lua calls i
 timeout (`Backend.call`'s 4th argument `false`). On the Lua side `Adapter:schema(op, target,
 callback)` (`abcql.db.adapter.base`) builds the request with `build_backend_request` and calls
 `Backend.call("schema", ...)`; an empty `target` is sent as `vim.empty_dict()` (an empty Lua table
-encodes as `[]`). The Lua adapters hold no SQL: they are `ENGINE`, request building (SQLite's
-override) and `escape_identifier`/`escape_value`, which stay until their last callers
-(`abcql.export.*`) move in M4.
+encodes as `[]`). The Lua adapters hold no SQL and no quoting: they are `ENGINE` and request
+building (SQLite's override). All SQL quoting is `dialect.QuoteIdent`/`QuoteString` (MySQL's also
+doubles backslashes, so a value can't end its literal), shared by the language server's follow SQL
+and the exports.
 
 Adding a new database engine takes, in Go, a connection opener (`openDB` in `schema.go` and a
 branch in `execRequest` in `backend/exec.go`), a `ColumnType -> columnKind` function and a
@@ -467,9 +468,19 @@ newest, navigation skips it so the first step back shows an older query. Entry i
 
 ### Export
 
-`abcql.export.registry` is a name → formatter-function registry (`csv`, `tsv`, `json` register
-themselves in `abcql.export.init`); JSON export shells out to `jq` for pretty-printing/escaping and
-is skipped if `jq` isn't installed (surfaced via `:checkhealth abcql`). The export context's table
+The formatters live in `backend/internal/export` behind the one-shot `abcql-backend export` command
+(`{format, headers, rows, engine, table, key_columns}` → `{lines, extension, charwise}`;
+`{op: "list"}` → `[{name, description, extension, charwise}]`). Lua keeps the flow in
+`abcql.export.init` (`export_current`: format and WHERE-column pickers, `slice` for the cell/row/
+column scopes, file name, clipboard, "open it?"); `Export.export` sends the sliced, visible rows
+with `Backend.call_sync("export", ...)` (`Export.TIMEOUT_MS`), the context's `engine`
+(`adapter.ENGINE` of the result's datasource; none leaves identifiers bare) and `key_indices`
+made 0-based. `abcql.export.registry` is the `list` answer, loaded once per session (a failure
+isn't cached); unknown format names are refused in Lua, a formatter's error comes back as `Export
+formatting failed: <message>`. Cells are strings with SQL NULL as `"NULL"` (or `vim.NIL`/missing →
+JSON `null`); values/rows/insert/update treat both as NULL, and values/insert/update quote strings
+with the engine's `QuoteString` (MySQL-style without one). JSON needs no `jq`: keys in column
+order, two-space indent like `jq .`. The export context's table
 (INSERT/UPDATE formats) comes from `display_opts.tables`, the analysed tables of the statement a
 run shows; a result without them (history replay, tree browse) is analysed on export
 (`Analysis.tables` over the sent SQL).

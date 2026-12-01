@@ -87,6 +87,6 @@ together (see its spec).
 - [x] M1 SQL analysis in Go
 - [x] M2 Schema introspection and dialects
 - [x] M3 Language server in Go
-- [ ] M4 Export formatting
+- [x] M4 Export formatting (typed NULLs deferred)
 - [ ] M5 Keyring access
 - [ ] M6 History storage (optional)

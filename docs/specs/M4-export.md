@@ -120,3 +120,29 @@ history, so it is the last step and can be deferred to its own release.
 - JSON export with quotes or backslashes in column names now produces valid JSON. CHANGELOG
   *Fixed*.
 - With typed NULLs: a text value `'NULL'` is exported as text. CHANGELOG *Fixed*.
+
+## Implementation notes
+
+- **Steps 1 to 5 are done; step 6 (typed NULLs) is deferred** to its own release, as the spec
+  allows. Exports still treat the text `NULL` as SQL NULL.
+- **One quoting implementation.** A security review of M3 found that MySQL's
+  `dialect.QuoteString` didn't escape backslashes, so a foreign-key value such as `\' OR 1=1 -- `
+  could end the literal in the follow `SELECT` (the Lua `escape_value` it replaced had the same
+  flaw). `MySQL.QuoteString` now doubles backslashes, and `insert`/`update` use it instead of
+  doubling them separately. Without a datasource (`engine` empty) identifiers stay bare and strings
+  are quoted the MySQL way, as before. A second review found the same gap in `values` (it only
+  doubled single quotes, and its output is pasted into `IN (...)`): it now quotes like `insert`, per
+  engine.
+- **Errors.** Unknown formats are refused in Lua against the cached `list` (same message as
+  before, listing the backend's formats); every other formatter error comes back as `Export
+  formatting failed: <message>`, with the messages of the Lua formatters ("No rows to insert",
+  "No non-NULL values", "No WHERE column selected", ...).
+- **JSON.** Matches `jq .` byte for byte on the cases checked: keys in column order, two-space
+  indent, `[]` for no rows, non-ASCII kept as is, control characters as `\u00XX`. A repeated header
+  keeps its first position and its last value, which is what `jq` did with the old output.
+- **Markdown** pads by display width with a built-in table of East Asian wide ranges and
+  zero-width marks (no new Go dependency); ambiguous-width characters count as one cell, Neovim's
+  default `ambiwidth`.
+- **Removed:** the Lua formatters and their specs, `Export.register_format`,
+  `Registry.register`/`has`, the adapters' `escape_identifier`/`escape_value`, and the `jq` health
+  check. `Export.export_csv`/`export_tsv`/`export_json` and `list_formats` stay.

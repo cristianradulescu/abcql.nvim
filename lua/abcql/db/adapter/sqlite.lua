@@ -51,18 +51,4 @@ function SQLiteAdapter:execute_query(query, opts, callback)
   return Query.execute_async(self, query, callback, opts)
 end
 
---- Escape a SQLite identifier using double quotes
---- @param name string The identifier to escape
---- @return string The escaped identifier with double quotes
-function SQLiteAdapter:escape_identifier(name)
-  return '"' .. name:gsub('"', '""') .. '"'
-end
-
---- Escape a value for SQLite queries by doubling single quotes
---- @param value string The value to escape
---- @return string The escaped value
-function SQLiteAdapter:escape_value(value)
-  return (value:gsub("'", "''"))
-end
-
 return SQLiteAdapter

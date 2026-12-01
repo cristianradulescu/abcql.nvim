@@ -1,41 +1,26 @@
+--- Exporting results: the flow (format and WHERE-column pickers, cell/row/column scope, file
+--- name, clipboard, "open it?") is here; the formatting is `abcql-backend export`
+--- (backend/internal/export), formats listed by abcql.export.registry.
 ---@class abcql.export
 local Export = {}
 
 ---@alias ExportResult { success: boolean, filepath: string?, clipboard: boolean?, lines: integer?, error: string? }
 ---@alias ExportScope "all"|"cell"|"row"|"column"
 ---@alias ExportTarget { col: integer?, row: any[]? } -- the result cell an export scope is taken from: column index, row values
----@alias ExportContext { table: string?, adapter: abcql.db.adapter.Adapter?, key_indices: integer[]? } -- where the results came from: the one table the query read (nil when unclear), the datasource adapter, and the result columns picked as WHERE condition (formats that need them)
+---@alias ExportContext { table: string?, engine: string?, key_indices: integer[]? } -- where the results came from: the one table the query read (nil when unclear), the datasource's engine (quoting; nil leaves names bare), and the result columns picked as WHERE condition (formats that need them)
 ---@alias ExportOptions { filepath: string?, clipboard: boolean?, context: ExportContext? }
 
 local Registry = require("abcql.export.registry")
-local CSV = require("abcql.export.csv")
-local TSV = require("abcql.export.tsv")
-local JSON = require("abcql.export.json")
-local Values = require("abcql.export.values")
-local Rows = require("abcql.export.rows")
-local Markdown = require("abcql.export.markdown")
-local Insert = require("abcql.export.insert")
-local Update = require("abcql.export.update")
 
--- Register built-in formats
-Registry.register("csv", CSV.export, "comma-separated table, RFC 4180 quoting")
-Registry.register("tsv", TSV.export, "tab-separated table")
-Registry.register("json", JSON.export, "array of objects (needs jq)")
-Registry.register("values", Values.export, "one comma-separated line for IN (...)")
-Registry.register("rows", Rows.export, "one value per line")
-Registry.register("markdown", Markdown.export, "GitHub-style pipe table")
-Registry.register("insert", Insert.export, "INSERT INTO statement (<table> placeholder if unclear)")
-Registry.register("update", Update.export, "UPDATE per row, you pick the WHERE column")
-
--- File extension per format when it differs from the format name
-local EXTENSIONS = { markdown = "md", insert = "sql", update = "sql" }
+--- How long (ms) formatting may take
+Export.TIMEOUT_MS = 30000
 
 --- Generate a default filename with timestamp
---- @param format string The export format (e.g., "csv", "json")
+--- @param extension string The export format's file extension
 --- @return string filepath The generated filepath
-local function generate_filename(format)
+local function generate_filename(extension)
   local timestamp = os.date("%Y%m%d_%H%M%S")
-  local filename = string.format("query_%s.%s", timestamp, EXTENSIONS[format] or format)
+  local filename = string.format("query_%s.%s", timestamp, extension)
   local cwd = vim.fn.getcwd()
   return cwd .. "/" .. filename
 end
@@ -56,8 +41,11 @@ function Export.export(format, results, opts)
     }
   end
 
-  -- Check if format is registered
-  if not Registry.has(format) then
+  local info, list_err = Registry.get(format)
+  if list_err then
+    return { success = false, error = list_err }
+  end
+  if not info then
     local available = table.concat(Registry.list(), ", ")
     return {
       success = false,
@@ -73,17 +61,25 @@ function Export.export(format, results, opts)
     }
   end
 
-  -- Get formatter for this format
-  local formatter = Registry.get(format)
-
-  -- Convert results to lines using the formatter
-  local lines, err = formatter(results, opts.context)
-  if err then
+  local context = opts.context or {}
+  local response, err = require("abcql.backend").call_sync("export", {
+    format = format,
+    headers = results.headers,
+    rows = results.rows,
+    engine = context.engine,
+    table = context.table,
+    -- 0-based in the protocol
+    key_columns = vim.tbl_map(function(i)
+      return i - 1
+    end, context.key_indices or {}),
+  }, Export.TIMEOUT_MS)
+  if not response then
     return {
       success = false,
       error = string.format("Export formatting failed: %s", err),
     }
   end
+  local lines = response.lines
 
   if not lines or #lines == 0 then
     return {
@@ -95,7 +91,7 @@ function Export.export(format, results, opts)
   if opts.clipboard then
     -- a single line (e.g. a value list) pastes inline; several lines paste as whole lines
     local text, regtype = lines, "l"
-    if #lines == 1 then
+    if #lines == 1 or response.charwise == true then
       text, regtype = lines[1], "v"
     end
     vim.fn.setreg('"', text, regtype)
@@ -108,7 +104,7 @@ function Export.export(format, results, opts)
   end
 
   -- Determine filepath
-  local filepath = opts.filepath or generate_filename(format)
+  local filepath = opts.filepath or generate_filename(response.extension or info.extension or format)
 
   -- Write to file
   local write_ok, write_err = pcall(vim.fn.writefile, lines, filepath)
@@ -162,7 +158,12 @@ end
 --- @param prompt string
 --- @param callback fun(format: string)
 local function select_format(prompt, callback)
-  vim.ui.select(Registry.list(), {
+  local names, err = Registry.list()
+  if err then
+    vim.notify("Export failed: " .. err, vim.log.levels.ERROR)
+    return
+  end
+  vim.ui.select(names, {
     prompt = prompt,
     format_item = function(name)
       local description = Registry.description(name)
@@ -175,7 +176,7 @@ local function select_format(prompt, callback)
   end)
 end
 
---- Where the displayed result came from: the datasource adapter and, when the query read exactly
+--- Where the displayed result came from: the datasource's engine and, when the query read exactly
 --- one table, its name (formats like "insert" use it; joins and unknown queries leave it nil)
 --- @return ExportContext
 local function source_context()
@@ -188,7 +189,7 @@ local function source_context()
   end
   return {
     table = #names == 1 and names[1] or nil,
-    adapter = opts.datasource and opts.datasource.adapter or nil,
+    engine = opts.datasource and opts.datasource.adapter and (opts.datasource.adapter.ENGINE or "mysql") or nil,
   }
 end
 
@@ -371,18 +372,10 @@ function Export.export_json(results, filepath)
   return Export.export("json", results, { filepath = filepath })
 end
 
---- Register a custom export format
---- @param name string The format name
---- @param formatter fun(results: QueryResult): string[]?, string? Function that converts results to lines
---- @param description? string Short description shown in the format picker
-function Export.register_format(name, formatter, description)
-  Registry.register(name, formatter, description)
-end
-
 --- Get list of available export formats
 --- @return string[] List of format names
 function Export.list_formats()
-  return Registry.list()
+  return (Registry.list())
 end
 
 return Export

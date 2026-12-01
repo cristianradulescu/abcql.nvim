@@ -29,18 +29,4 @@ function MySQLAdapter:execute_query(query, opts, callback)
   return Query.execute_async(self, query, callback, opts)
 end
 
---- Escape a MySQL identifier using backticks
---- @param name string The identifier to escape
---- @return string The escaped identifier with backticks
-function MySQLAdapter:escape_identifier(name)
-  return "`" .. name:gsub("`", "``") .. "`"
-end
-
---- Escape a value for MySQL queries by escaping single quotes
---- @param value string The value to escape
---- @return string The escaped value
-function MySQLAdapter:escape_value(value)
-  return value:gsub("'", "''")
-end
-
 return MySQLAdapter

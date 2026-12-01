@@ -69,7 +69,7 @@ tree/completion/results UI. `make test` doesn't start it. See `docker/README.md`
 - `backend/` — separate Go module (`abcql-backend`); a `main` package (command dispatch + JSON I/O; one-shot subcommands register in the `commands` map in `main.go`) and engine-independent packages under `backend/internal/`, `go.mod`/`go.sum` at its root, built via `make build` into `bin/abcql-backend` (gitignored). Reads one JSON request from stdin, executes it via `database/sql` (`go-sql-driver/mysql` in `mysql.go`, pure-Go `modernc.org/sqlite` in `sqlite.go`; engine dispatch and the shared query/row-formatting code in `exec.go`), writes one JSON response to stdout, exits. Also usable standalone (see README "Backend" section).
 - `lua/abcql/backend/init.lua` — spawns `bin/abcql-backend` as a one-shot subprocess per query via `vim.system` (`call(command, ...)`/`call_sync`; `invoke`/`invoke_sync` are the `exec` ones), after a once-per-session version handshake (`ensure_compatible`, `version --json`); resolves the binary path from `config.backend.path` or the plugin's own runtime directory.
 - `lua/abcql/init.lua` — plugin entry point
-- `lua/abcql/db/adapter/` — adapter pattern; `mysql.lua` and `sqlite.lua` hold no SQL: `ENGINE`, request building and (until M4) escaping. Schema introspection goes through `Adapter:schema(op, target, cb)` → `abcql-backend schema` (Go `backend/internal/dialect`). Adding a DB = a Go connection opener + `dialect` implementation, and a Lua adapter file here (see CLAUDE.md)
+- `lua/abcql/db/adapter/` — adapter pattern; `mysql.lua` and `sqlite.lua` hold no SQL: `ENGINE` and request building (all quoting is in Go, `internal/dialect`). Schema introspection goes through `Adapter:schema(op, target, cb)` → `abcql-backend schema` (Go `backend/internal/dialect`). Adding a DB = a Go connection opener + `dialect` implementation, and a Lua adapter file here (see CLAUDE.md)
 - `lua/abcql/db/analysis.lua` — `abcql-backend analyze` (Go `backend/internal/sqltext`): statement splitting, classification, dangerous lint, implicit commit, auto-LIMIT and table names for the query path; `lua/abcql/db/query.lua` keeps the policy (readonly, prompts). `lua/abcql/db/statements.lua` keeps only tree-sitter splitting. Lua specs stub the backend with `tests/helpers/fake_analyze.lua`.
 - `lua/abcql/config.lua` — metatable proxy; do not hold a reference to the internal table directly
 - `lua/abcql/db/init.lua` — buffer-to-datasource registry keyed by `bufnr`; LSP server starts when a datasource activates
@@ -82,7 +82,6 @@ tree/completion/results UI. `make test` doesn't start it. See `docker/README.md`
 | Binary | Purpose |
 |---|---|
 | `abcql-backend` | Query execution — built in-repo via `make build`, not installed externally (see `backend/`) |
-| `jq` | JSON export |
 | `secret-tool` | Linux keyring (optional) |
 
 No `mysql`/`sqlite3` CLI or `proxychains4` dependency — the Go backend uses native drivers and

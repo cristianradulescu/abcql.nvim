@@ -27,9 +27,12 @@ func TestQuoting(t *testing.T) {
 		{MySQL{}, "it's", "`it's`", "'it''s'"},
 		{MySQL{}, "''x'", "`''x'`", "'''''x'''"},
 		{MySQL{}, "user-table.name", "`user-table.name`", "'user-table.name'"},
+		{MySQL{}, `C:\dir`, "`C:\\dir`", `'C:\\dir'`},
+		{MySQL{}, `\' OR 1=1 -- `, "`\\' OR 1=1 -- `", `'\\'' OR 1=1 -- '`},
 		{SQLite{}, "orders", `"orders"`, "'orders'"},
 		{SQLite{}, `my"table`, `"my""table"`, `'my"table'`},
 		{SQLite{}, "it's", `"it's"`, "'it''s'"},
+		{SQLite{}, `C:\dir`, `"C:\dir"`, `'C:\dir'`},
 	}
 	for _, c := range cases {
 		if got := c.d.QuoteIdent(c.in); got != c.ident {

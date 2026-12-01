@@ -19,9 +19,13 @@ func (MySQL) QuoteIdent(name string) string {
 	return "`" + strings.ReplaceAll(name, "`", "``") + "`"
 }
 
-// QuoteString wraps a string in single quotes, doubling embedded ones.
+// QuoteString wraps a string in single quotes, doubling embedded ones and
+// backslashes: MySQL reads a backslash in a string as an escape, so `'`
+// would otherwise end the literal early. (Under NO_BACKSLASH_ESCAPES a
+// doubled backslash reads as two, which changes the value but can't end the
+// literal.)
 func (MySQL) QuoteString(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	return "'" + strings.NewReplacer(`\`, `\\`, "'", "''").Replace(s) + "'"
 }
 
 // IsSystemDatabase reports information_schema, performance_schema, mysql and sys.

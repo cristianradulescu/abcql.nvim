@@ -39,32 +39,6 @@ describe("BaseAdapter", function()
     end)
   end)
 
-  describe("default implementations", function()
-    describe("escape_identifier", function()
-      it("should return unmodified identifier", function()
-        local result = adapter:escape_identifier("table_name")
-        assert.are.equal("table_name", result)
-      end)
-
-      it("should not escape special characters by default", function()
-        local result = adapter:escape_identifier("table-with-dashes")
-        assert.are.equal("table-with-dashes", result)
-      end)
-    end)
-
-    describe("escape_value", function()
-      it("should return unmodified value", function()
-        local result = adapter:escape_value("some value")
-        assert.are.equal("some value", result)
-      end)
-
-      it("should not escape quotes by default", function()
-        local result = adapter:escape_value("value with 'quotes'")
-        assert.are.equal("value with 'quotes'", result)
-      end)
-    end)
-  end)
-
   describe("build_backend_request", function()
     it("should build a request from config fields", function()
       local a = Adapter.new({

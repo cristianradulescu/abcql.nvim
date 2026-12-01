@@ -112,7 +112,7 @@ end, {
 })
 
 --- Export current query results to a file in the given format (asked for when omitted)
---- Saves to current working directory with timestamp (json requires jq)
+--- Saves to current working directory with timestamp
 vim.api.nvim_create_user_command("AbcqlExport", function(args)
   require("abcql.export").export_current(args.args)
 end, {

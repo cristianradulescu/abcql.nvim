@@ -15,17 +15,6 @@ describe("SQLiteAdapter", function()
       assert.are.equal("SELECT 1", request.sql)
     end)
   end)
-
-  describe("escaping", function()
-    it("wraps identifiers in double quotes, doubling embedded quotes", function()
-      assert.are.equal('"users"', adapter:escape_identifier("users"))
-      assert.are.equal('"a""b"', adapter:escape_identifier('a"b'))
-    end)
-
-    it("doubles single quotes in values", function()
-      assert.are.equal("O''Brien", adapter:escape_value("O'Brien"))
-    end)
-  end)
 end)
 
 -- End-to-end against a real database file; needs `make build` but no server.

@@ -30,11 +30,18 @@ breaking change.
   a private file it deletes on startup, never through LSP messages, so it stays out of the LSP log.
   Statement boundaries for completion and diagnostics now come from the backend's scanner rather
   than tree-sitter (running queries still uses tree-sitter when it is installed).
+- Export formatting runs in `abcql-backend export`, and JSON export no longer needs `jq` (the
+  `:checkhealth abcql` check for it is gone). JSON output keeps the column order, indented by two
+  spaces as before.
 - `:AbcqlSchemaRefresh` keeps the previous schema for completion while it reloads, and starts the
   language server when the buffer has none. A failed or partial schema load is reported once.
 
 ### Fixed
 
+- JSON export of a result whose column names contain a quote or a backslash produces valid JSON
+  (`jq` used to fail on it).
+- `:checkhealth abcql` no longer reports the tree-sitter `sql` parser as found when it isn't
+  installed.
 - Completion, hover and code actions on a line holding several statements use the statement under
   the cursor instead of the first one on the line, and the text after a `;` no longer counts as
   part of the statement before it. "Expand `*`" rewrites the `*` of that statement.
@@ -48,6 +55,16 @@ breaking change.
   quote or a backslash load in the tree and completion.
 - Exporting as `insert`/`update` after a buffer or multi-statement selection run names the table
   of the statement whose result is shown, instead of looking at every statement of the batch.
+
+### Security
+
+- Following a foreign key (`gf`, and the `K` popup's preview) quotes the key value correctly for
+  MySQL when it contains a backslash: a value such as `\' OR 1=1 -- ` read from the database could
+  end the string literal early and change the generated `SELECT`. MySQL string quoting (follow and
+  the `insert`/`update` exports) now escapes backslashes in one place.
+- The `values` export (a list for `IN (...)`) quotes strings for the datasource's engine like
+  `insert`: it only doubled single quotes, so a value ending in a backslash, pasted into a MySQL
+  query, could end its literal early.
 
 ## [1.0.0] - 2026-11-13
 
