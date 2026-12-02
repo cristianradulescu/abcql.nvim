@@ -374,6 +374,7 @@ describe("UI", function()
     end)
 
     after_each(function()
+      History.flush()
       vim.fn.stdpath = original_stdpath
       vim.fn.delete(data_dir, "rf")
       package.loaded["abcql.history"] = nil

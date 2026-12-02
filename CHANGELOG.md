@@ -41,6 +41,9 @@ breaking change.
   `provider = "secret-service"` is accepted as another name for the default `"secret-tool"`, and
   `:checkhealth abcql` reports whether a keyring is available instead of looking for
   `secret-tool`.
+- Saving a query to history no longer blocks the editor on writing and `fsync`ing the file, and
+  encodes the entry about five times faster: after a 1,000-row result, about 1 ms on the main
+  thread instead of about 9 ms. History files keep their format.
 - `:AbcqlSchemaRefresh` keeps the previous schema for completion while it reloads, and starts the
   language server when the buffer has none. A failed or partial schema load is reported once.
 

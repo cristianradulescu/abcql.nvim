@@ -261,9 +261,11 @@ set up (tests). `history_rows = false` (datasource > `query.history_rows`, defau
 entry right after the `datasources = {` line and `loader.update_datasource_in_file` replaces the
 line range found by `find_datasource_entry`, which matches braces as Lua code (`lex_line` skips
 short/long strings and line/long comments), so comments and sibling entries survive;
-both re-trust the file for `vim.secure.read`. Config files and history entries are written with
+both re-trust the file for `vim.secure.read`. Config files are written with
 `abcql.fs.write_private` (temp file in the same directory, `0600`, fsync, rename; a symlink's target
-is replaced), the history directory is made `0700` by `abcql.fs.ensure_private_dir`. The prompt
+is replaced); history entries with `abcql.fs.write_private_async`, the same steps as libuv async
+requests (see the query lifecycle). The history directory is made `0700` by
+`abcql.fs.ensure_private_dir`. The prompt
 flows live in `abcql.config.editor` (`add`/`update`), including the keyring step that calls
 `abcql.secret.store` (the backend's `secret` command, password in the stdin request) and writes a `secret` reference plus a
 password-less DSN instead of the credential. Passwords are read with `Editor.read_secret`
@@ -476,7 +478,14 @@ through `UI.history_back`/`history_forward`) replays past query+result/error pai
 results buffer. The live result (table or error) is kept in `state.live_result` and registered with
 `History.set_live(display_opts.history_id)`, the id `History.save` returned; while that entry is the
 newest, navigation skips it so the first step back shows an older query. Entry ids are
-`YYYYMMDD_HHMMSS_<microseconds>` and the index orders by them, so they must keep increasing; `:AbcqlHistoryPick` is a
+`YYYYMMDD_HHMMSS_<microseconds>` and the index orders by them, so they must keep increasing.
+`History.save` encodes the entry with `vim.json.encode` (not `vim.fn.json_encode`, ~5x slower on
+1,000 rows; same decoded table) on the main thread, then `Storage.write_entry_async` writes and
+fsyncs it on libuv's thread pool: until the write lands the entry sits in `Storage`'s `pending`
+map, which `read_entry`/`list_entries` serve, so it is readable at once; pruning runs after the
+write, a failed write is notified and drops the entry, `clear_all` and VimLeavePre wait for pending
+writes (`Storage.flush`, `History.flush` in specs before reading files or deleting the directory).
+A crash in the few ms between save and write loses that entry (accepted for history). `:AbcqlHistoryPick` is a
 `vim.ui.select` picker (`History.pick`) that can re-run, insert, or show an entry.
 
 ### Export

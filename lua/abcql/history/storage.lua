@@ -51,12 +51,14 @@ function Storage.get_entry_path(id)
   return Storage.get_history_dir() .. "/" .. id .. ".json"
 end
 
---- Encode a Lua table to JSON string
+--- Encode a Lua table to JSON string. vim.json (lua-cjson) is several times faster than
+--- vim.fn.json_encode on a 1,000-row result, and its output decodes to the same table (empty
+--- tables are `[]`, `/` isn't escaped), so older releases read it as before.
 ---@param data table The data to encode
 ---@return string|nil json The JSON string, or nil on error
 ---@return string|nil error Error message if encoding failed
 local function encode_json(data)
-  local ok, result = pcall(vim.fn.json_encode, data)
+  local ok, result = pcall(vim.json.encode, data)
   if not ok then
     return nil, "JSON encoding failed: " .. tostring(result)
   end
@@ -99,29 +101,34 @@ local function truncate_rows(result)
   return truncated
 end
 
+--- Prepare an entry for disk: make sure the directory exists, truncate large result sets and
+--- encode it.
+---@param entry table
+---@return string|nil json
+---@return string|nil error
+local function prepare(entry)
+  local ok, err = Storage.ensure_dir()
+  if not ok then
+    return nil, err
+  end
+  if entry.result then
+    entry.result = truncate_rows(entry.result)
+  end
+  return encode_json(entry)
+end
+
 --- Write a history entry to disk
 ---@param entry table The history entry to save
 ---@return boolean success True if saved successfully
 ---@return string|nil error Error message if failed
 function Storage.write_entry(entry)
-  local ok, err = Storage.ensure_dir()
-  if not ok then
+  local json, err = prepare(entry)
+  if not json then
     return false, err
   end
 
-  -- Truncate large result sets
-  if entry.result then
-    entry.result = truncate_rows(entry.result)
-  end
-
-  local json, encode_err = encode_json(entry)
-  if not json then
-    return false, encode_err
-  end
-
   -- 0600 whatever the umask
-  local path = Storage.get_entry_path(entry.id)
-  local written, write_err = require("abcql.fs").write_private(path, json)
+  local written, write_err = require("abcql.fs").write_private(Storage.get_entry_path(entry.id), json)
   if not written then
     return false, write_err
   end
@@ -129,11 +136,67 @@ function Storage.write_entry(entry)
   return true, nil
 end
 
+--- Entries handed to write_entry_async whose file isn't written yet, by id. read_entry and
+--- list_entries see them, so an entry is readable as soon as it is saved.
+---@type table<string, table>
+local pending = {}
+
+--- Whether a VimLeavePre flush is registered
+local flush_on_exit = false
+
+--- Write a history entry without blocking the editor: it is encoded here, then written and fsynced
+--- by libuv's thread pool (`abcql.fs.write_private_async`). Until the file is written the entry is
+--- served from memory. Pending writes are flushed before Neovim exits.
+---@param entry table The history entry to save
+---@param callback? fun(ok: boolean, err: string|nil) Called on the main loop once the write ends
+---@return boolean ok False when the entry couldn't be prepared (nothing is written then)
+---@return string|nil error
+function Storage.write_entry_async(entry, callback)
+  local json, err = prepare(entry)
+  if not json then
+    return false, err
+  end
+
+  if not flush_on_exit then
+    flush_on_exit = true
+    vim.api.nvim_create_autocmd("VimLeavePre", {
+      group = vim.api.nvim_create_augroup("AbcqlHistoryFlush", { clear = true }),
+      callback = function()
+        Storage.flush()
+      end,
+    })
+  end
+
+  pending[entry.id] = entry
+  require("abcql.fs").write_private_async(Storage.get_entry_path(entry.id), json, function(ok, write_err)
+    pending[entry.id] = nil
+    if callback then
+      callback(ok, write_err)
+    end
+  end)
+  return true, nil
+end
+
+--- Wait until every pending write has finished
+---@param timeout_ms? number How long to wait at most (default 5000)
+---@return boolean done False when writes were still pending at the timeout
+function Storage.flush(timeout_ms)
+  if next(pending) == nil then
+    return true
+  end
+  return vim.wait(timeout_ms or 5000, function()
+    return next(pending) == nil
+  end, 5) == true
+end
+
 --- Read a history entry from disk
 ---@param id string The entry ID to load
 ---@return table|nil entry The loaded entry, or nil on error
 ---@return string|nil error Error message if failed
 function Storage.read_entry(id)
+  if pending[id] then
+    return vim.deepcopy(pending[id]), nil
+  end
   local path = Storage.get_entry_path(id)
 
   local file, open_err = io.open(path, "r")
@@ -159,25 +222,24 @@ end
 --- List all history entry IDs sorted by timestamp (newest first)
 ---@return string[] ids Array of entry IDs
 function Storage.list_entries()
-  local dir = Storage.get_history_dir()
-  if vim.fn.isdirectory(dir) == 0 then
-    return {}
-  end
-
   local entries = {}
-  local handle = vim.loop.fs_scandir(dir)
-  if not handle then
-    return {}
+  local seen = {}
+  for id in pairs(pending) do
+    table.insert(entries, id)
+    seen[id] = true
   end
 
-  while true do
-    local name, type = vim.loop.fs_scandir_next(handle)
+  local handle = vim.uv.fs_scandir(Storage.get_history_dir())
+  while handle do
+    local name, type = vim.uv.fs_scandir_next(handle)
     if not name then
       break
     end
     if type == "file" and name:match("%.json$") then
       local id = name:gsub("%.json$", "")
-      table.insert(entries, id)
+      if not seen[id] then
+        table.insert(entries, id)
+      end
     end
   end
 
@@ -227,6 +289,8 @@ end
 --- Clear all history entries
 ---@return number deleted Number of entries deleted
 function Storage.clear_all()
+  -- a write still in flight would bring its entry back after the clear
+  Storage.flush()
   local entries = Storage.list_entries()
   local deleted = 0
 

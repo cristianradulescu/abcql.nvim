@@ -68,6 +68,93 @@ function M.write_private(path, content)
   return true, nil
 end
 
+--- `write_private` without blocking: the same steps (temp file 0600, write, fsync, rename) run as
+--- libuv async requests on its thread pool, so neither the write nor the fsync stalls the editor.
+--- `callback(ok, err)` is scheduled on the main loop, so it may use any Neovim API.
+--- @param path string
+--- @param content string
+--- @param callback fun(ok: boolean, err: string|nil)
+function M.write_private_async(path, content, callback)
+  local uv = vim.uv
+  local target = uv.fs_realpath(path) or path
+  local dir = vim.fn.fnamemodify(target, ":h")
+  local base = vim.fn.fnamemodify(target, ":t")
+
+  local function done(ok, err)
+    vim.schedule(function()
+      callback(ok, err)
+    end)
+  end
+
+  uv.fs_mkstemp(dir .. "/." .. base .. ".abcql-XXXXXX", function(mkstemp_err, fd, tmp)
+    if mkstemp_err or not fd then
+      done(false, string.format("Failed to create a temporary file in '%s': %s", dir, tostring(mkstemp_err)))
+      return
+    end
+
+    local function fail(what, err, closed)
+      local function cleanup()
+        uv.fs_unlink(tmp, function()
+          done(false, string.format("Failed to write '%s' (%s): %s", path, what, tostring(err)))
+        end)
+      end
+      if closed then
+        cleanup()
+      else
+        uv.fs_close(fd, cleanup)
+      end
+    end
+
+    local function rename()
+      uv.fs_rename(tmp, target, function(err)
+        if err then
+          fail("rename", err, true)
+        else
+          done(true, nil)
+        end
+      end)
+    end
+
+    local function sync_and_close()
+      uv.fs_fsync(fd, function(fsync_err)
+        if fsync_err then
+          fail("fsync", fsync_err)
+          return
+        end
+        uv.fs_close(fd, function(close_err)
+          if close_err then
+            fail("close", close_err, true)
+          else
+            rename()
+          end
+        end)
+      end)
+    end
+
+    local function write_from(offset)
+      if offset >= #content then
+        sync_and_close()
+        return
+      end
+      uv.fs_write(fd, content:sub(offset + 1), offset, function(write_err, written)
+        if write_err or not written then
+          fail("write", write_err)
+        else
+          write_from(offset + written)
+        end
+      end)
+    end
+
+    uv.fs_fchmod(fd, M.FILE_MODE, function(chmod_err)
+      if chmod_err then
+        fail("chmod", chmod_err)
+      else
+        write_from(0)
+      end
+    end)
+  end)
+end
+
 --- Create `dir` (and missing parents) and make `dir` itself 0700, also when it
 --- already existed with looser permissions. Parents keep their usual mode.
 --- @param dir string

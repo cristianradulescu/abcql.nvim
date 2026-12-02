@@ -77,7 +77,7 @@ end
 ---@param database string|nil Database name
 ---@param result table|nil The query result (nil if error)
 ---@param error string|nil Error message (nil if success)
----@return boolean success True if saved successfully
+---@return boolean success False when the entry couldn't be prepared; a failed write is notified later
 ---@return string|nil id Id of the saved entry
 function History.save(query, datasource_name, database, result, error)
   result = stored_result(result, datasource_name)
@@ -91,9 +91,18 @@ function History.save(query, datasource_name, database, result, error)
     error = error,
   }
 
-  local ok, err = Storage.write_entry(entry)
+  -- Encoded here; written and fsynced off the main thread. The entry is readable right away.
+  local ok, err = Storage.write_entry_async(entry, function(written, write_err)
+    if not written then
+      vim.notify("Failed to save query history: " .. tostring(write_err), vim.log.levels.WARN)
+      -- the entry was listed while its write was pending: it is gone now
+      state.index = nil
+      return
+    end
+    Storage.prune(MAX_HISTORY_ENTRIES)
+  end)
   if not ok then
-    vim.notify("Failed to save query history: " .. err, vim.log.levels.WARN)
+    vim.notify("Failed to save query history: " .. tostring(err), vim.log.levels.WARN)
     return false
   end
 
@@ -104,10 +113,14 @@ function History.save(query, datasource_name, database, result, error)
   state.position = 0
   state.current_entry = nil
 
-  -- Prune old entries
-  Storage.prune(MAX_HISTORY_ENTRIES)
-
   return true, entry.id
+end
+
+--- Wait for history entries still being written (tests, and before reading the files directly)
+---@param timeout_ms? number
+---@return boolean done
+function History.flush(timeout_ms)
+  return Storage.flush(timeout_ms)
 end
 
 --- Record the live result now on screen (position 0) and go back to it. `id` is its history

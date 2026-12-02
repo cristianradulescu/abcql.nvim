@@ -90,3 +90,47 @@ noticeable cost.
   loses the entry, which can't happen today. That's acceptable for history, but note it in
   `CLAUDE.md`.
 - Low payoff if step 1 measures little. In that case close the milestone as "not needed".
+
+## Implementation notes
+
+**Closed after step 1: the measurement didn't justify moving storage to Go.** A cheaper Lua-only
+fix took the cost off the main thread instead.
+
+- **Measurement (step 1).** On a 1,000-row × 20-column `employees` join (a 243 KiB entry, 100
+  entries already on disk), ext4 on an SSD, with 100 saves:
+
+  | | p50 | p95 | max |
+  |---|---|---|---|
+  | `History.save`, 1,000 × 20 rows | 8.0 ms | 9.0 ms | 18 ms |
+  | `History.save`, one-row result | 1.3 ms | 2.1 ms | 2.4 ms |
+  | of which `vim.fn.json_encode` | 5.0 ms | 5.2 ms | 17 ms |
+  | of which `write_private` (write + fsync + rename) | 1.7 ms | 2.3 ms | 7.8 ms |
+  | `vim.json.encode` instead | 0.9 ms | 0.9 ms | 1.0 ms |
+
+  p95 was just under the 10 ms bar, and most of it was the slow encoder, not the disk.
+- **What was done instead.** `Storage` encodes with `vim.json.encode` (its output decodes, with
+  `vim.fn.json_decode` as older releases read it, to the same table: `[]` for empty tables, `null`,
+  `/` unescaped), and `History.save` writes through `Storage.write_entry_async` →
+  `abcql.fs.write_private_async`: the same temp file (`0600`), write, fsync and rename as
+  `write_private`, as libuv async requests on its thread pool. Until the write lands the entry is
+  kept in a `pending` map that `read_entry` and `list_entries` serve, so the live result's id,
+  navigation and the picker see it at once. Pruning runs after the write; a failed write is
+  notified and drops the entry from the index; `clear_all` and `VimLeavePre` wait for pending
+  writes (`Storage.flush`). `Storage.write_entry` (synchronous) stays for direct callers.
+- **Result**, same result and machine:
+
+  | | p50 | p95 | max |
+  |---|---|---|---|
+  | `History.save` on the main thread, 1,000 × 20 | 1.25 ms | 1.38 ms | 1.8 ms |
+  | `History.save` on the main thread, one row | 0.05 ms | 0.17 ms | 0.19 ms |
+  | until the file is on disk, 1,000 × 20 | 4.9 ms | 7.2 ms | 7.4 ms |
+
+- **Not done, and why.** The `history` command, the `history` field on `exec`/`serve`, and
+  cross-process `O_EXCL` ids aren't needed: Lua still writes every entry from one process, so
+  `generate_id`'s in-process bump keeps ids unique and increasing. The spec's risk (an entry lost
+  when the query process dies after executing) doesn't arise. The remaining one is smaller: a
+  Neovim crash in the few milliseconds between `save` and the write landing loses that entry. A
+  normal exit flushes first.
+- **Format and compatibility.** File names, JSON shape, truncation (1,000 rows, `truncated`,
+  `original_row_count`), `rows_omitted`, modes (`0700`/`0600`) and pruning to 100 are unchanged,
+  so history written by earlier releases still reads, and they can read the new files.

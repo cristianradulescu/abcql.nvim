@@ -32,6 +32,9 @@ describe("History", function()
   end)
 
   after_each(function()
+    -- Let pending history writes land before their directory goes away
+    History.flush()
+
     -- Restore mocks
     vim.fn.stdpath = original_stdpath
     vim.notify = original_notify
@@ -135,6 +138,7 @@ describe("History", function()
       assert.are.equal(2, entry.result.row_count)
       assert.are.equal(4, entry.result.duration_ms)
       -- nothing of the rows reached the file
+      assert.is_true(History.flush())
       local f = assert(io.open(require("abcql.history.storage").get_entry_path(id)))
       assert.is_nil(f:read("*a"):find("example.com", 1, true))
       f:close()
@@ -512,6 +516,7 @@ describe("History picker helpers", function()
   end)
 
   after_each(function()
+    History.flush()
     vim.fn.stdpath = original_stdpath
     vim.notify = original_notify
     vim.fn.delete(test_dir, "rf")

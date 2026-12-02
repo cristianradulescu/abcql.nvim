@@ -89,4 +89,4 @@ together (see its spec).
 - [x] M3 Language server in Go
 - [x] M4 Export formatting (typed NULLs deferred)
 - [x] M5 Keyring access (macOS Keychain deferred)
-- [ ] M6 History storage (optional)
+- [x] M6 History storage (optional): not needed as specced; a Lua-only fix instead (see its notes)
