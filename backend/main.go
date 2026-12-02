@@ -37,7 +37,7 @@ var version = "dev"
 type command func(raw json.RawMessage) (any, error)
 
 // commands holds the one-shot subcommands added on top of exec, serve and
-// version. Later milestones register theirs here.
+// version. A new subcommand registers itself here.
 var commands = map[string]command{}
 
 // builtinCommands are dispatched explicitly by run, outside the registry.

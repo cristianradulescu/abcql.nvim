@@ -178,7 +178,7 @@ database plus the system schemas), `tables` (`[{name, type, qualified}]`), `colu
 (`[{name, type, qualified}]`), `constraints` (`{primary_key, foreign_keys: [{column, ref_table,
 ref_column, constraint}]}`), `indexes` (`[{name, columns, unique}]`) and `snapshot`
 (`dialect.TakeSnapshot`: everything the LSP cache holds, from one pool, 4 databases at a time,
-`errors` by database; see `docs/specs/M2-schema-and-dialects.md` for the exact shapes).
+`errors` by database; the README's "Backend" section has the exact shapes).
 `qualified` is the escaped name the tree uses: `db`, `db.table`, `table.column`. Introspection is
 never row-capped; each op (each snapshot step) gets `timeout_ms`, so Lua calls it with no process
 timeout (`Backend.call`'s 4th argument `false`). On the Lua side `Adapter:schema(op, target,
