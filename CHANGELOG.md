@@ -9,6 +9,15 @@ breaking change.
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-02
+
+Most of the plugin's logic (SQL analysis, schema introspection, the language server, export
+formatting, keyring access) now runs in `abcql-backend` instead of Lua. Rebuild the backend after
+updating (`make build`, which lazy.nvim's `build` step runs): a backend from 1.x is refused with a
+message saying so. Configs, commands and keys keep working. Breaking: JSON export writes SQL NULL
+as `null` instead of the string `"NULL"`; anything parsing those files should expect a JSON
+`null`.
+
 ### Changed
 
 - SQL analysis (statement splitting, write/read classification, the dangerous-statement lint,
@@ -64,7 +73,6 @@ breaking change.
   part of the statement before it. "Expand `*`" rewrites the `*` of that statement.
 - The `JOIN` snippet's editable alias no longer replaces `alias.` inside a longer name in the
   join condition (for example the alias `e` inside `de.emp_no`).
-
 - An `INSERT`/`UPDATE`/`DELETE`/`REPLACE` that starts with a comment (for example a selection
   `-- fix` + `UPDATE ...`) reports its affected-row count: the backend didn't skip leading
   comments when choosing how to run a statement, so it ran it as a query.
@@ -142,5 +150,6 @@ parser.
   same version as the plugin, the optional dependencies, the datasource config and keyring secrets.
 - `require("abcql").version` and `make version` report the release version.
 
-[Unreleased]: https://github.com/cristianradulescu/abcql.nvim/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/cristianradulescu/abcql.nvim/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/cristianradulescu/abcql.nvim/releases/tag/v2.0.0
 [1.0.0]: https://github.com/cristianradulescu/abcql.nvim/releases/tag/v1.0.0
