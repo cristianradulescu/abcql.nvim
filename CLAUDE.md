@@ -397,8 +397,8 @@ foreign buffer that lands there back to the editor window. `WinClosed` autocmds 
 tear down the whole layout (editor is the anchor); closing results/tree only clears that panel's
 state. Editor buffer ownership matters on `UI.close()`: buffers abcql created itself
 (`editor_buf_owned`) get deleted, pre-existing user buffers are left alone. `abcql.ui.tree` and
-`abcql.ui.init` have a circular dependency broken via `Tree.set_display_fn(...)`, registered from
-`UI.open`.
+`abcql.ui.init` have a circular dependency broken via `Tree.set_display_fn(...)` and
+`Tree.set_redraw_fn(...)` (redraws while a node shows `loading...`), registered from `UI.open`.
 
 Context lives in winbars, not notifications: the editor window's winbar shows the attached
 datasource (`Database.winbar_text`, re-applied on `BufWinEnter` since `winbar` is window-local) and

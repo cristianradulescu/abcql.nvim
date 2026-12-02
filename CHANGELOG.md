@@ -19,6 +19,8 @@ breaking change.
 - Views have their own icon in the datasource tree (`~` with `ui.icons = false`).
 - `l` / `h` in the datasource tree expand and collapse nodes: `l` on an expanded node moves to its
   first child, `h` on a collapsed node (or a column, key or index) moves to its parent.
+- A datasource tree node shows `loading...` while its children are fetched, and expanding it again
+  before they arrive no longer starts a second fetch.
 
 ### Changed
 

@@ -1223,6 +1223,7 @@ function UI.open(opts)
   require("abcql.ui.tree").set_display_fn(function(results, title, display_opts)
     UI.display(results, title, display_opts)
   end)
+  require("abcql.ui.tree").set_redraw_fn(UI.refresh_tree)
 
   UI.refresh_tree()
 

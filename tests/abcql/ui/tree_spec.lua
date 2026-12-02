@@ -248,6 +248,40 @@ describe("Tree schema loading", function()
     assert.are.equal("Error loading indexes: Access denied", err)
   end)
 
+  it("marks a loading node and ignores toggling it again until the load ends", function()
+    local pending = {}
+    require("abcql.backend").call = function(_, request, callback)
+      table.insert(requests, { op = request.op })
+      table.insert(pending, callback)
+    end
+    local redraws = 0
+    Tree.set_redraw_fn(function()
+      redraws = redraws + 1
+    end)
+    local node = datasource_node()
+    local done = 0
+    local function toggle()
+      Tree.toggle_node(node, function()
+        done = done + 1
+      end)
+    end
+
+    toggle()
+    toggle()
+    assert.are.equal(1, #requests)
+    assert.are.equal(1, redraws)
+    assert.is_true(node.loading)
+    local root = { type = "title", name = "Data sources", level = -1, expanded = true, children = { node } }
+    assert.are.equal(" loading...", Tree.render(root)[1]:sub(-11))
+
+    pending[1]({ result = { { name = "shop", system = false } } }, nil)
+    assert.is_nil(node.loading)
+    assert.is_true(node.expanded)
+    assert.are.equal(1, done)
+    assert.is_nil(Tree.render(root)[1]:find("loading", 1, true))
+    Tree.set_redraw_fn(nil)
+  end)
+
   it("reports a failed load", function()
     require("abcql.backend").call = function(_, _, callback)
       callback(nil, "Access denied")

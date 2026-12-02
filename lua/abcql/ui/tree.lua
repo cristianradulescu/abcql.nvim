@@ -4,6 +4,7 @@
 ---@field level number Indentation level (0 for datasource, 1 for database, etc.)
 ---@field expanded boolean Whether the node is currently expanded
 ---@field children TreeNode[]|nil Child nodes (nil until first expansion)
+---@field loading boolean|nil Set while its children are being fetched
 ---@field metadata table Additional context (datasource, database_name, table_name, column_type, constraint_type, etc.)
 
 ---@class abcql.ui.Tree
@@ -14,6 +15,8 @@ local state = {
   line_to_node = {},
   --- @type fun(results: any, title: string?, opts: table?)|nil Display callback set by UI module
   display_fn = nil,
+  --- @type fun()|nil Redraws the tree window, set by UI module
+  redraw_fn = nil,
 }
 
 local NS = vim.api.nvim_create_namespace("abcql_tree")
@@ -23,6 +26,12 @@ local NS = vim.api.nvim_create_namespace("abcql_tree")
 --- @param fn fun(results: any, title: string?, opts: table?)
 function Tree.set_display_fn(fn)
   state.display_fn = fn
+end
+
+--- Set the callback that redraws the tree window (used to show a node's loading mark)
+--- @param fn fun()
+function Tree.set_redraw_fn(fn)
+  state.redraw_fn = fn
 end
 
 --- Drop the cached tree so the next render rebuilds it from the registry
@@ -181,6 +190,11 @@ local function format_node_line(node, active_datasource)
   if type_suffix then
     table.insert(highlights, { group = "AbcqlTreeType", col_start = #line, col_end = #line + #type_suffix })
     line = line .. type_suffix
+  end
+  if node.loading then
+    local loading = " loading..."
+    table.insert(highlights, { group = "AbcqlTreeType", col_start = #line, col_end = #line + #loading })
+    line = line .. loading
   end
 
   return line, highlights
@@ -424,7 +438,8 @@ end
 --- - Columns, constraints, and indexes cannot be expanded (no-op)
 --- - If expanded: collapse the node
 --- - If collapsed with children already loaded: expand the node
---- - If collapsed without children: trigger async load, then expand on success
+--- - If collapsed without children: trigger async load (the node shows "loading..." until it
+---   ends; toggling it again meanwhile is ignored), then expand on success
 --- @param node TreeNode Node to toggle
 --- @param callback function|nil Called after toggle completes (for UI refresh)
 function Tree.toggle_node(node, callback)
@@ -448,52 +463,31 @@ function Tree.toggle_node(node, callback)
     return
   end
 
-  if node.type == "datasource" then
-    Tree.load_databases(node, function(success)
-      if success then
-        node.expanded = true
-      end
-      if callback then
-        callback()
-      end
-    end)
-  elseif node.type == "database" then
-    Tree.load_tables(node, function(success)
-      if success then
-        node.expanded = true
-      end
-      if callback then
-        callback()
-      end
-    end)
-  elseif node.type == "table" then
-    Tree.load_columns(node, function(success)
-      if success then
-        node.expanded = true
-      end
-      if callback then
-        callback()
-      end
-    end)
-  elseif node.type == "constraints_folder" then
-    Tree.load_constraints(node, function(success)
-      if success then
-        node.expanded = true
-      end
-      if callback then
-        callback()
-      end
-    end)
-  elseif node.type == "indexes_folder" then
-    Tree.load_indexes(node, function(success)
-      if success then
-        node.expanded = true
-      end
-      if callback then
-        callback()
-      end
-    end)
+  local load = ({
+    datasource = Tree.load_databases,
+    database = Tree.load_tables,
+    table = Tree.load_columns,
+    constraints_folder = Tree.load_constraints,
+    indexes_folder = Tree.load_indexes,
+  })[node.type]
+  -- A node already loading ignores the repeated key: one fetch, one expansion
+  if not load or node.loading then
+    return
   end
+
+  node.loading = true
+  if state.redraw_fn then
+    state.redraw_fn()
+  end
+  load(node, function(success)
+    node.loading = nil
+    if success then
+      node.expanded = true
+    end
+    if callback then
+      callback()
+    end
+  end)
 end
 
 --- Asynchronously load databases for a datasource node

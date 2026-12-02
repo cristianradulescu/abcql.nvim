@@ -657,6 +657,9 @@ names the panel, with a `g? keys` reminder on the right.
 | `r`          | Redraw                                                     |
 | `g?`         | Show this list of keys in a float                          |
 
+A node whose children are being fetched shows `loading...` until they arrive; pressing `<CR>` or `l`
+on it again meanwhile does nothing.
+
 `K` reads the structure from the database each time, so it works without the language server and
 shows changes made since the node was expanded. It works on a table and on anything under it (its
 keys, indexes and their folders); on a column it describes the column.
