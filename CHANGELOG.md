@@ -16,6 +16,7 @@ breaking change.
   its indexes. On a column it shows the column's type and keys.
 - `g?` in the datasource tree lists the tree's keys in a float, like in the results panel; the
   tree's winbar shows a `g? keys` reminder.
+- Views have their own icon in the datasource tree (`~` with `ui.icons = false`).
 
 ### Changed
 

@@ -38,6 +38,7 @@ local NERD_ICONS = {
   datasource = "󰒍",
   database = "󰆼",
   table = "󰓫",
+  view = "󰈈",
   column = "󰠵",
   constraints = "󰌆",
   primary_key = "󰌆",
@@ -53,6 +54,7 @@ local ASCII_ICONS = {
   datasource = "@",
   database = "#",
   table = "=",
+  view = "~",
   column = "-",
   constraints = "!",
   primary_key = "PK",
@@ -155,7 +157,7 @@ local function format_node_line(node, active_datasource)
   elseif node.type == "database" then
     icon = icon .. " " .. ICONS.database
   elseif node.type == "table" then
-    icon = icon .. " " .. ICONS.table
+    icon = icon .. " " .. (node.metadata.table_type == "view" and ICONS.view or ICONS.table)
   elseif node.type == "constraints_folder" then
     icon = icon .. " " .. ICONS.constraints
   elseif node.type == "indexes_folder" then
@@ -536,6 +538,7 @@ function Tree.load_tables(database_node, callback)
         datasource = datasource,
         database_name = database_name,
         table_name = tbl.name,
+        table_type = tbl.type,
         qualified = tbl.qualified,
       })
       table.insert(database_node.children, table_node)

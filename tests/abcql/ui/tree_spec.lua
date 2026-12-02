@@ -113,6 +113,7 @@ describe("Tree schema loading", function()
     answers.tables = {
       { name = "orders", type = "table", qualified = "`shop`.`orders`" },
       { name = "customers", type = "table", qualified = "`shop`.`customers`" },
+      { name = "order_totals", type = "view", qualified = "`shop`.`order_totals`" },
     }
     answers.columns = { { name = "id", type = "int", qualified = "`customers`.`id`" } }
     local db = {
@@ -125,6 +126,8 @@ describe("Tree schema loading", function()
     assert.are.same({ op = "tables", target = { database = "shop" } }, requests[1])
     local customers = db.children[1]
     assert.are.equal("customers", customers.name)
+    assert.are.equal("table", customers.metadata.table_type)
+    assert.are.equal("view", db.children[2].metadata.table_type)
     assert.are.equal("`shop`.`customers`", Tree.qualified_name(customers))
 
     Tree.load_columns(customers, function() end)
@@ -292,6 +295,20 @@ describe("Tree.render", function()
     assert.is_not_nil(lines[2]:find("prod", 1, true))
     assert.are.equal("dev", Tree.get_node_at_line(1).name)
     assert.are.equal(1, Tree.get_line_of_node(root.children[1]))
+  end)
+
+  it("marks views with their own icon", function()
+    require("abcql.config").setup({ ui = { icons = false } })
+    local root = Tree.build_from_registry(registry({ "dev" }))
+    local ds = root.children[1]
+    ds.expanded = true
+    ds.children = {
+      { type = "table", name = "orders", level = 1, metadata = { table_type = "table" } },
+      { type = "table", name = "order_totals", level = 1, metadata = { table_type = "view" } },
+    }
+    local lines = Tree.render(root)
+    assert.are.equal("  > = orders", lines[2])
+    assert.are.equal("  > ~ order_totals", lines[3])
   end)
 
   it("says so when no datasource is configured", function()

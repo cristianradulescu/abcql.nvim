@@ -660,7 +660,8 @@ names the panel, with a `g? keys` reminder on the right.
 shows changes made since the node was expanded. It works on a table and on anything under it (its
 keys, indexes and their folders); on a column it describes the column.
 
-Set `ui = { icons = false }` if you do not use a Nerd Font.
+Views get their own icon (`~` with ASCII icons), so they stand apart from tables. Set
+`ui = { icons = false }` if you do not use a Nerd Font.
 
 ### Query History
 
