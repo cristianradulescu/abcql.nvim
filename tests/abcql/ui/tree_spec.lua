@@ -154,6 +154,97 @@ describe("Tree schema loading", function()
     assert.are.equal("UNIQUE idx_placed (placed, id)", indexes.children[1].name)
   end)
 
+  it("describes a table with its columns, keys and indexes", function()
+    answers.columns = {
+      { name = "id", type = "int", qualified = "`orders`.`id`" },
+      { name = "customer_id", type = "int", qualified = "`orders`.`customer_id`" },
+      { name = "placed", type = "date", qualified = "`orders`.`placed`" },
+    }
+    answers.constraints = {
+      primary_key = { "id" },
+      foreign_keys = { { column = "customer_id", ref_table = "customers", ref_column = "id", constraint = "fk" } },
+    }
+    answers.indexes = { { name = "idx_placed", columns = { "placed", "id" }, unique = true } }
+    local ds = datasource_node().metadata.datasource
+    local node = {
+      type = "table",
+      name = "orders",
+      level = 2,
+      metadata = { datasource = ds, database_name = "shop", table_name = "orders" },
+    }
+    local lines, err
+    Tree.describe(node, function(l, e)
+      lines, err = l, e
+    end)
+    assert.is_nil(err)
+    assert.are.same({
+      "**shop.orders** (table, 3 columns)",
+      "",
+      "| column | type | |",
+      "|---|---|---|",
+      "| `id` | int | PK |",
+      "| `customer_id` | int | FK → customers.id |",
+      "| `placed` | date |  |",
+      "",
+      "**Indexes**",
+      "",
+      "- `idx_placed` (placed, id) unique",
+    }, lines)
+    local target = { database = "shop", table = "orders" }
+    assert.are.same({
+      { op = "columns", target = target },
+      { op = "constraints", target = target },
+      { op = "indexes", target = target },
+    }, requests)
+  end)
+
+  it("describes a column with its keys", function()
+    answers.constraints = {
+      primary_key = { "id" },
+      foreign_keys = { { column = "customer_id", ref_table = "customers", ref_column = "id", constraint = "fk" } },
+    }
+    local ds = datasource_node().metadata.datasource
+    local node = {
+      type = "column",
+      name = "customer_id",
+      level = 3,
+      metadata = { datasource = ds, database_name = "shop", table_name = "orders", column_type = "int" },
+    }
+    local lines
+    Tree.describe(node, function(l)
+      lines = l
+    end)
+    assert.are.same(
+      { "**orders.customer_id** `int`", "", "Foreign key → customers.id", "", "Table: shop.orders" },
+      lines
+    )
+    assert.are.same({ { op = "constraints", target = { database = "shop", table = "orders" } } }, requests)
+  end)
+
+  it("refuses to describe a node outside a table, and reports a failed load", function()
+    local err
+    Tree.describe(datasource_node(), function(_, e)
+      err = e
+    end)
+    assert.are.equal("K shows the structure of a table or a column", err)
+    assert.are.same({}, requests)
+
+    require("abcql.backend").call = function(_, request, callback)
+      if request.op == "indexes" then
+        callback(nil, "Access denied")
+      else
+        callback({ result = {} }, nil)
+      end
+    end
+    local meta = { datasource = datasource_node().metadata.datasource, database_name = "shop", table_name = "t" }
+    local lines
+    Tree.describe({ type = "table", name = "t", level = 2, metadata = meta }, function(l, e)
+      lines, err = l, e
+    end)
+    assert.is_nil(lines)
+    assert.are.equal("Error loading indexes: Access denied", err)
+  end)
+
   it("reports a failed load", function()
     require("abcql.backend").call = function(_, _, callback)
       callback(nil, "Access denied")
@@ -170,5 +261,43 @@ describe("Tree schema loading", function()
     vim.notify = original_notify
     assert.is_false(ok)
     assert.are.equal("Error loading databases: Access denied", notified)
+  end)
+end)
+
+describe("Tree.render", function()
+  local Tree
+
+  before_each(function()
+    package.loaded["abcql.config"] = nil
+    package.loaded["abcql.ui.tree"] = nil
+    Tree = require("abcql.ui.tree")
+  end)
+
+  local function registry(names)
+    local datasources = {}
+    for _, name in ipairs(names) do
+      datasources[name] = { name = name }
+    end
+    return {
+      get_all_datasources = function()
+        return datasources
+      end,
+    }
+  end
+
+  it("starts with the datasources, without a title line", function()
+    local root = Tree.build_from_registry(registry({ "prod", "dev" }))
+    local lines = Tree.render(root, { active_datasource = "dev" })
+    assert.is_not_nil(lines[1]:find("dev (active)", 1, true))
+    assert.is_not_nil(lines[2]:find("prod", 1, true))
+    assert.are.equal("dev", Tree.get_node_at_line(1).name)
+    assert.are.equal(1, Tree.get_line_of_node(root.children[1]))
+  end)
+
+  it("says so when no datasource is configured", function()
+    local root = Tree.build_from_registry(registry({}))
+    local lines = Tree.render(root)
+    assert.are.same({ "No datasources configured", "" }, lines)
+    assert.is_nil(Tree.get_node_at_line(1))
   end)
 end)

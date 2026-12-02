@@ -417,7 +417,8 @@ sets the current result and calls the local `render`; `UI.refresh_view` re-rende
 change (`s`/`=`/`!`/`f`/`F`/`X`) keeping the cursor column. Column widths come from all loaded
 rows, with the `▲`/`▼` indicator included in the header text. Results-buffer keys are declared once in
 `RESULTS_KEYMAPS` (grouped `{ keys, action, description }`), which both binds them and builds the
-`g?` legend float — add new keys there, not with a separate `vim.keymap.set`. `gf` (follow a foreign key) hands the cell, the
+`g?` legend float — add new keys there, not with a separate `vim.keymap.set`; the tree's keys
+are declared the same way in `TREE_KEYMAPS` (same shape, same legend code, `show_keys_legend`). `gf` (follow a foreign key) hands the cell, the
 result's query and datasource to `abcql.db.follow`, which asks the datasource's language server
 (`abcql/follow`, see above) for the FKs the column belongs to and runs the SELECT of the
 referenced row through `Query.run` (a picker when there are several). The `K` cell popup uses the same matching (`Follow.preview`, silent when
@@ -428,6 +429,11 @@ history) to the popup when the query returns. Export goes through
 (`highlights.add`); `nvim_buf_add_highlight`/`nvim_buf_set_option` are not used. The tree renders
 to `lines, highlights` and keeps its node cache across redraws; `R` (`Tree.reload_node`) drops a
 subtree and refetches, `Tree.reset()` drops everything (called from `:AbcqlDatasourceReload`).
+The root node is never rendered (the winbar names the panel): line 1 is the first datasource. `K`
+(`Tree.describe`) fetches columns/constraints/indexes through `Adapter:schema` (not the language
+server, so it works without one) and renders `Tree.table_markdown`/`column_markdown`, which mirror
+the Go hover's `tableMarkdown`/`columnMarkdown` — keep them in step — in
+`vim.lsp.util.open_floating_preview`.
 
 ### Query lifecycle
 

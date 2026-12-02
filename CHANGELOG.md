@@ -9,6 +9,14 @@ breaking change.
 
 ## [Unreleased]
 
+### Added
+
+- `K` in the datasource tree shows the structure of the table under the cursor in a float, like
+  `K` on a table name in the editor: its columns with their types and primary/foreign keys, then
+  its indexes. On a column it shows the column's type and keys.
+- `g?` in the datasource tree lists the tree's keys in a float, like in the results panel; the
+  tree's winbar shows a `g? keys` reminder.
+
 ### Changed
 
 - Query history keeps every row of a result instead of the first 1,000. An entry's rows are stored
@@ -19,6 +27,9 @@ breaking change.
   picker's preview, with pickers that support `vim.ui.select` previews (`preview_item`, Neovim
   0.12.2+, e.g. fzf-lua). The list line still starts with the query; it now squeezes runs of
   whitespace.
+- The datasource tree no longer repeats its title: the `[ Data sources ]` line at the top is gone
+  (the winbar already says "data sources"), so the first line is the first datasource. With no
+  datasource configured the tree says so.
 
 ## [2.0.0] - 2026-12-02
 

@@ -462,6 +462,83 @@ describe("UI", function()
     end)
   end)
 
+  describe("tree keys legend", function()
+    it("lists every tree key in a float that g? closes again", function()
+      UI.open()
+      UI.toggle_tree()
+      local tree_buf = vim.fn.bufnr("[abcql] Data Sources")
+      local tree_win = vim.fn.bufwinid(tree_buf)
+      vim.api.nvim_set_current_win(tree_win)
+
+      vim.cmd("normal g?")
+      local win = vim.api.nvim_get_current_win()
+      assert.are_not.equal(tree_win, win)
+      local text = table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):lower()
+      vim.cmd("normal g?")
+      local still_open = vim.api.nvim_win_is_valid(win)
+      pcall(vim.api.nvim_win_close, win, true)
+
+      local missing = {}
+      for _, map in ipairs(vim.api.nvim_buf_get_keymap(tree_buf, "n")) do
+        local lhs = map.lhs:gsub("^" .. vim.pesc(vim.g.mapleader or "\\"), "<leader>")
+        if lhs ~= "g?" and not text:find(lhs:lower(), 1, true) then
+          table.insert(missing, map.lhs)
+        end
+      end
+      assert.are.same({}, missing)
+      assert.is_false(still_open)
+      assert.are.equal(tree_win, vim.api.nvim_get_current_win())
+    end)
+  end)
+
+  describe("tree structure float", function()
+    it("shows the structure of the table under the cursor on K", function()
+      local Backend = require("abcql.backend")
+      local original_call = Backend.call
+      Backend.call = function(_, request, callback)
+        local answers = {
+          columns = { { name = "id", type = "int" } },
+          constraints = { primary_key = { "id" }, foreign_keys = {} },
+          indexes = {},
+        }
+        callback({ result = answers[request.op] }, nil)
+      end
+
+      UI.open()
+      UI.toggle_tree()
+      local Tree = require("abcql.ui.tree")
+      local ds_node = Tree.get_root().children[1]
+      ds_node.expanded = true
+      ds_node.children = {
+        {
+          type = "table",
+          name = "orders",
+          level = 1,
+          expanded = false,
+          metadata = { datasource = ds_node.metadata.datasource, database_name = "shop", table_name = "orders" },
+        },
+      }
+      UI.refresh_tree()
+      local tree_win = vim.fn.bufwinid(vim.fn.bufnr("[abcql] Data Sources"))
+      vim.api.nvim_set_current_win(tree_win)
+      vim.api.nvim_win_set_cursor(tree_win, { 2, 0 })
+
+      vim.cmd("normal K")
+      Backend.call = original_call
+
+      local float_text
+      for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        if vim.api.nvim_win_get_config(win).relative ~= "" then
+          float_text = table.concat(vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false), "\n")
+          vim.api.nvim_win_close(win, true)
+        end
+      end
+      assert.is_not_nil(float_text)
+      assert.is_not_nil(float_text:find("shop.orders", 1, true))
+      assert.is_not_nil(float_text:find("PK", 1, true))
+    end)
+  end)
+
   describe("running indicator", function()
     it("sets and clears the running winbar", function()
       UI.open()
@@ -481,7 +558,11 @@ describe("UI", function()
       assert.is_true(UI.tree_visible())
       local tree_buf = vim.fn.bufnr("[abcql] Data Sources")
       local lines = vim.api.nvim_buf_get_lines(tree_buf, 0, -1, false)
-      assert.is_not_nil(lines[2]:find("dev", 1, true))
+      -- the winbar names the panel, so the first line is already a datasource
+      assert.is_not_nil(lines[1]:find("dev", 1, true))
+      local tree_win = vim.fn.bufwinid(tree_buf)
+      assert.is_not_nil(vim.wo[tree_win].winbar:find("data sources", 1, true))
+      assert.is_not_nil(vim.wo[tree_win].winbar:find("g? keys", 1, true))
       UI.toggle_tree()
       assert.is_false(UI.tree_visible())
       assert.has_no.errors(UI.toggle_tree)

@@ -93,7 +93,7 @@ end
 --- @param registry abcql.db.connection.Registry Connection registry containing datasources
 --- @return TreeNode Root node of the tree
 function Tree.build_from_registry(registry)
-  local root = create_node("title", "[ Data sources ]", -1, {})
+  local root = create_node("title", "Data sources", -1, {})
   root.children = {}
   root.expanded = true
 
@@ -168,10 +168,6 @@ local function format_node_line(node, active_datasource)
     type_suffix = " (" .. node.metadata.column_type .. ")"
   end
 
-  if node.level < 0 then
-    return display_name, { { group = "AbcqlTreeTitle", col_start = 0, col_end = #display_name } }
-  end
-
   local highlights = {}
   local prefix = indent .. icon .. " "
   table.insert(highlights, { group = "AbcqlTreeIcon", col_start = #indent, col_end = #indent + #icon })
@@ -189,7 +185,8 @@ local function format_node_line(node, active_datasource)
 end
 
 --- Render the tree into display lines and build line-to-node mapping
---- Only expanded nodes and their visible children are included in the output
+--- Only expanded nodes and their visible children are included in the output; the root
+--- itself has no line, its datasources start at the first one.
 --- @param root TreeNode Root node to render
 --- @param opts? { active_datasource: string? }
 --- @return string[] lines Array of formatted display lines
@@ -222,7 +219,14 @@ function Tree.render(root, opts)
     end
   end
 
-  render_node(root)
+  -- The root only groups the datasources: the window's winbar already names the panel
+  for _, child in ipairs(root and root.children or {}) do
+    render_node(child)
+  end
+  if #lines == 0 then
+    table.insert(lines, "No datasources configured")
+    table.insert(highlights, { line = 0, group = "Comment", col_start = 0, col_end = #lines[1] })
+  end
   table.insert(lines, "")
 
   return lines, highlights
@@ -635,6 +639,9 @@ function Tree.load_constraints(constraints_node, callback)
       local pk_text = "PK: " .. table.concat(constraints.primary_key, ", ")
       local pk_node = create_node("constraint", pk_text, constraints_node.level + 1, {
         constraint_type = "primary_key",
+        datasource = datasource,
+        database_name = database_name,
+        table_name = table_name,
       })
       table.insert(constraints_node.children, pk_node)
     end
@@ -644,6 +651,9 @@ function Tree.load_constraints(constraints_node, callback)
       local fk_text = string.format("FK: %s → %s.%s", fk.column, fk.ref_table, fk.ref_column)
       local fk_node = create_node("constraint", fk_text, constraints_node.level + 1, {
         constraint_type = "foreign_key",
+        datasource = datasource,
+        database_name = database_name,
+        table_name = table_name,
       })
       table.insert(constraints_node.children, fk_node)
     end
@@ -683,12 +693,136 @@ function Tree.load_indexes(indexes_node, callback)
       local idx_node = create_node("index", idx_text, indexes_node.level + 1, {
         index_name = idx.name,
         unique = idx.unique,
+        datasource = datasource,
+        database_name = database_name,
+        table_name = table_name,
       })
       table.insert(indexes_node.children, idx_node)
     end
 
     callback(true)
   end)
+end
+
+--- Markdown describing a table, laid out like the language server's hover on a table name
+--- (one row per column with its PK/FK marks), followed by the table's indexes
+--- @param database string
+--- @param table_name string
+--- @param columns { name: string, type: string }[]
+--- @param constraints { primary_key: string[]?, foreign_keys: table[]? }|nil
+--- @param indexes { name: string, columns: string[], unique: boolean }[]|nil
+--- @return string[]
+function Tree.table_markdown(database, table_name, columns, constraints, indexes)
+  local pk, fks = {}, {}
+  for _, c in ipairs((constraints or {}).primary_key or {}) do
+    pk[c] = true
+  end
+  for _, fk in ipairs((constraints or {}).foreign_keys or {}) do
+    fks[fk.column] = fk
+  end
+
+  local lines = {
+    string.format("**%s.%s** (table, %d columns)", database, table_name, #columns),
+    "",
+    "| column | type | |",
+    "|---|---|---|",
+  }
+  for _, c in ipairs(columns) do
+    local marks = {}
+    if pk[c.name] then
+      table.insert(marks, "PK")
+    end
+    local fk = fks[c.name]
+    if fk then
+      table.insert(marks, "FK → " .. fk.ref_table .. "." .. fk.ref_column)
+    end
+    table.insert(lines, string.format("| `%s` | %s | %s |", c.name, c.type or "", table.concat(marks, ", ")))
+  end
+
+  if indexes and #indexes > 0 then
+    vim.list_extend(lines, { "", "**Indexes**", "" })
+    for _, idx in ipairs(indexes) do
+      local unique = idx.unique and " unique" or ""
+      table.insert(lines, string.format("- `%s` (%s)%s", idx.name, table.concat(idx.columns or {}, ", "), unique))
+    end
+  end
+  return lines
+end
+
+--- Markdown describing a column, laid out like the language server's hover on a column name
+--- @param database string
+--- @param table_name string
+--- @param column { name: string, type: string }
+--- @param constraints { primary_key: string[]?, foreign_keys: table[]? }|nil
+--- @return string[]
+function Tree.column_markdown(database, table_name, column, constraints)
+  local lines = { string.format("**%s.%s** `%s`", table_name, column.name, column.type or "") }
+  for _, c in ipairs((constraints or {}).primary_key or {}) do
+    if c == column.name then
+      vim.list_extend(lines, { "", "Primary key" })
+    end
+  end
+  for _, fk in ipairs((constraints or {}).foreign_keys or {}) do
+    if fk.column == column.name then
+      vim.list_extend(lines, { "", string.format("Foreign key → %s.%s", fk.ref_table, fk.ref_column) })
+    end
+  end
+  vim.list_extend(lines, { "", string.format("Table: %s.%s", database, table_name) })
+  return lines
+end
+
+--- Describe the structure of the table (or column) a node belongs to, as markdown lines.
+--- A table node, or any node under one but a column (key, index, their folders), describes the table: its columns
+--- with their keys, then its indexes. A column node describes the column. Fetched from the
+--- database each time, so it is current even when the node's children were loaded earlier.
+--- @param node TreeNode
+--- @param callback fun(lines: string[]|nil, err: string|nil)
+function Tree.describe(node, callback)
+  local meta = node.metadata or {}
+  local datasource = meta.datasource
+  if not meta.table_name or not datasource then
+    callback(nil, "K shows the structure of a table or a column")
+    return
+  end
+  if not datasource.adapter then
+    callback(nil, "No adapter for table: " .. meta.table_name)
+    return
+  end
+
+  local target = { database = meta.database_name, table = meta.table_name }
+  local ops = node.type == "column" and { "constraints" } or { "columns", "constraints", "indexes" }
+  local answers, failed, pending = {}, nil, #ops
+  local function done()
+    pending = pending - 1
+    if pending > 0 then
+      return
+    end
+    if failed then
+      callback(nil, failed)
+    elseif node.type == "column" then
+      local column = { name = node.name, type = meta.column_type }
+      callback(Tree.column_markdown(meta.database_name, meta.table_name, column, answers.constraints), nil)
+    else
+      local lines = Tree.table_markdown(
+        meta.database_name,
+        meta.table_name,
+        answers.columns or {},
+        answers.constraints,
+        answers.indexes
+      )
+      callback(lines, nil)
+    end
+  end
+  for _, op in ipairs(ops) do
+    datasource.adapter:schema(op, target, function(result, err)
+      if err then
+        failed = failed or ("Error loading " .. op .. ": " .. err)
+      else
+        answers[op] = result
+      end
+      done()
+    end)
+  end
 end
 
 --- Get the current tree root node

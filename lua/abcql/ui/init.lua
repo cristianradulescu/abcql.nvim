@@ -147,8 +147,8 @@ local function apply_panel_win_options(win, opts)
   end
 end
 
---- Right-aligned results winbar hint pointing at the `g?` keys legend
-local RESULTS_KEYS_HINT = "%= %#AbcqlFooter#g? keys %*"
+--- Right-aligned winbar hint (results and tree panels) pointing at the `g?` keys legend
+local KEYS_HINT = "%= %#AbcqlFooter#g? keys %*"
 
 --- Set the results window winbar (no-op when the window is hidden)
 --- @param text string Already-escaped winbar text
@@ -195,7 +195,7 @@ local function build_results_winbar(opts, summary, summary_group)
     table.insert(parts, "%#AbcqlQueryLabel#" .. escape_statusline(opts.history_position) .. "%*")
   end
   table.insert(parts, "%#" .. summary_group .. "#" .. escape_statusline(summary) .. "%*")
-  return table.concat(parts, " %#AbcqlBorder#•%* ") .. RESULTS_KEYS_HINT
+  return table.concat(parts, " %#AbcqlBorder#•%* ") .. KEYS_HINT
 end
 
 --- Build and set the results winbar, remembering its arguments for tab switches
@@ -766,17 +766,19 @@ local RESULTS_KEYMAPS = {
   },
 }
 
---- Show a floating legend of the results buffer keys (built from RESULTS_KEYMAPS)
-local function show_results_legend()
+--- Show a floating legend of a panel's keys
+--- @param title string Float title
+--- @param keymaps table Groups in the RESULTS_KEYMAPS shape
+local function show_keys_legend(title, keymaps)
   local lines, marks = {}, {}
   local key_width = 0
-  for _, group in ipairs(RESULTS_KEYMAPS) do
+  for _, group in ipairs(keymaps) do
     for _, m in ipairs(group.maps) do
       key_width = math.max(key_width, vim.fn.strdisplaywidth(table.concat(m[1], " ")))
     end
   end
 
-  for i, group in ipairs(RESULTS_KEYMAPS) do
+  for i, group in ipairs(keymaps) do
     if i > 1 then
       table.insert(lines, "")
     end
@@ -817,7 +819,7 @@ local function show_results_legend()
     height = height,
     style = "minimal",
     border = "rounded",
-    title = " abcql results keys ",
+    title = title,
     title_pos = "center",
   })
 
@@ -830,6 +832,11 @@ local function show_results_legend()
     vim.keymap.set("n", key, close, { buffer = buf, nowait = true })
   end
   vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = close })
+end
+
+--- Show a floating legend of the results buffer keys (built from RESULTS_KEYMAPS)
+local function show_results_legend()
+  show_keys_legend(" abcql results keys ", RESULTS_KEYMAPS)
 end
 
 --- Setup keymaps for a results window buffer
@@ -911,73 +918,143 @@ local function insert_into_editor(text)
   vim.api.nvim_win_set_cursor(state.editor_win, { row + 1, insert_col + #text - 1 })
 end
 
---- Setup keymaps for the datasource tree buffer
---- @param buf number Buffer ID
-local function setup_tree_keymaps(buf)
-  local Tree = require("abcql.ui.tree")
+--- Tree node under the cursor of the current window
+--- @return TreeNode|nil
+local function tree_node_at_cursor()
+  return require("abcql.ui.tree").get_node_at_line(vim.api.nvim_win_get_cursor(0)[1])
+end
 
-  local function node_at_cursor()
-    return Tree.get_node_at_line(vim.api.nvim_win_get_cursor(0)[1])
-  end
-
-  local function map(lhs, rhs, desc)
-    vim.keymap.set("n", lhs, rhs, { buffer = buf, desc = desc })
-  end
-
-  map("<CR>", function()
-    local node = node_at_cursor()
+--- Run a tree action on the node under the cursor (no-op on a line without one)
+--- @param fn fun(node: TreeNode)
+--- @return function
+local function on_tree_node(fn)
+  return function()
+    local node = tree_node_at_cursor()
     if node then
-      Tree.toggle_node(node, UI.refresh_tree)
+      fn(node)
     end
-  end, "abcql: expand/collapse node")
+  end
+end
 
-  map("r", UI.refresh_tree, "abcql: redraw tree")
-
-  map("R", function()
-    local node = node_at_cursor()
-    if node then
-      Tree.reload_node(node, UI.refresh_tree)
+--- Show the structure of the table (or column) under the cursor in a hover float, like `K` on
+--- a table name in the editor
+local function describe_tree_node()
+  local node = tree_node_at_cursor()
+  if not node then
+    return
+  end
+  local tree_win = vim.api.nvim_get_current_win()
+  require("abcql.ui.tree").describe(node, function(lines, err)
+    if err then
+      vim.notify("abcql: " .. err, vim.log.levels.INFO)
+      return
     end
-  end, "abcql: reload node from the database")
+    -- The schema arrives asynchronously: don't pop up over whatever window has focus now
+    if vim.api.nvim_get_current_win() ~= tree_win then
+      return
+    end
+    vim.lsp.util.open_floating_preview(lines, "markdown", { focus_id = "abcql_tree_structure" })
+  end)
+end
 
-  map("y", function()
-    local node = node_at_cursor()
-    local name = node and Tree.qualified_name(node)
+--- Copy a tree node's qualified name, or insert it into the editor
+--- @param insert boolean
+--- @return function
+local function use_tree_name(insert)
+  return function()
+    local node = tree_node_at_cursor()
+    local name = node and require("abcql.ui.tree").qualified_name(node)
     if not name then
-      vim.notify("abcql: nothing to yank here", vim.log.levels.INFO)
+      vim.notify("abcql: nothing to " .. (insert and "insert" or "yank") .. " here", vim.log.levels.INFO)
+      return
+    end
+    if insert then
+      insert_into_editor(name)
       return
     end
     vim.fn.setreg('"', name)
     vim.fn.setreg("+", name)
     vim.notify("abcql: yanked " .. name, vim.log.levels.INFO)
-  end, "abcql: yank qualified name")
+  end
+end
 
-  map("i", function()
-    local node = node_at_cursor()
-    local name = node and Tree.qualified_name(node)
-    if not name then
-      vim.notify("abcql: nothing to insert here", vim.log.levels.INFO)
-      return
-    end
-    insert_into_editor(name)
-  end, "abcql: insert name into editor")
+--- Keys of the datasource tree, grouped as its `g?` legend shows them (RESULTS_KEYMAPS' shape)
+local TREE_KEYMAPS = {
+  {
+    title = "Navigate",
+    maps = {
+      {
+        { "<CR>" },
+        on_tree_node(function(node)
+          require("abcql.ui.tree").toggle_node(node, UI.refresh_tree)
+        end),
+        "expand/collapse node (children load on first expand)",
+      },
+      {
+        { "f" },
+        function()
+          local Tree = require("abcql.ui.tree")
+          Tree.filter(function(node)
+            UI.refresh_tree()
+            local line = Tree.get_line_of_node(node)
+            if line and state.datasource_tree_win and vim.api.nvim_win_is_valid(state.datasource_tree_win) then
+              vim.api.nvim_win_set_cursor(state.datasource_tree_win, { line, 0 })
+            end
+          end)
+        end,
+        "find a loaded table",
+      },
+    },
+  },
+  {
+    title = "Node",
+    maps = {
+      { { "K" }, describe_tree_node, "show the structure of the table or column (columns, keys, indexes)" },
+      { { "y" }, use_tree_name(false), "yank the qualified name" },
+      { { "i" }, use_tree_name(true), "insert the qualified name into the editor" },
+      {
+        { "<leader>Se" },
+        on_tree_node(function(node)
+          require("abcql.ui.tree").browse_table_data(node, function() end)
+        end),
+        "browse table data (SELECT * ... LIMIT)",
+      },
+    },
+  },
+  {
+    title = "Refresh",
+    maps = {
+      {
+        { "R" },
+        on_tree_node(function(node)
+          require("abcql.ui.tree").reload_node(node, UI.refresh_tree)
+        end),
+        "reload the node from the database",
+      },
+      {
+        { "r" },
+        function()
+          UI.refresh_tree()
+        end,
+        "redraw",
+      },
+    },
+  },
+}
 
-  map("f", function()
-    Tree.filter(function(node)
-      UI.refresh_tree()
-      local line = Tree.get_line_of_node(node)
-      if line and state.datasource_tree_win and vim.api.nvim_win_is_valid(state.datasource_tree_win) then
-        vim.api.nvim_win_set_cursor(state.datasource_tree_win, { line, 0 })
+--- Setup keymaps for the datasource tree buffer
+--- @param buf number Buffer ID
+local function setup_tree_keymaps(buf)
+  for _, group in ipairs(TREE_KEYMAPS) do
+    for _, m in ipairs(group.maps) do
+      for _, lhs in ipairs(m[1]) do
+        vim.keymap.set("n", lhs, m[2], { buffer = buf, desc = "abcql: " .. m[3] })
       end
-    end)
-  end, "abcql: find a loaded table")
-
-  map("<leader>Se", function()
-    local node = node_at_cursor()
-    if node then
-      Tree.browse_table_data(node, function() end)
     end
-  end, "abcql: browse table data")
+  end
+  vim.keymap.set("n", "g?", function()
+    show_keys_legend(" abcql tree keys ", TREE_KEYMAPS)
+  end, { buffer = buf, desc = "abcql: show tree keys" })
 end
 
 --- Sync the sticky header float with the results window's scroll position
@@ -1321,7 +1398,7 @@ local function open_tree_window()
   apply_panel_win_options(state.datasource_tree_win)
   vim.wo[state.datasource_tree_win].winfixbuf = true
   vim.wo[state.datasource_tree_win].winfixwidth = true
-  vim.wo[state.datasource_tree_win].winbar = "%#AbcqlWinbarLabel# data sources %*"
+  vim.wo[state.datasource_tree_win].winbar = "%#AbcqlWinbarLabel# data sources %*" .. KEYS_HINT
   state.data_source_tree_visible = true
   watch_tree_window()
 

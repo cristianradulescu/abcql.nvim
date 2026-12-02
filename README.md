@@ -641,17 +641,24 @@ of its columns in the result. When the column belongs to several keys (a join), 
 ### Datasource Tree
 
 `:AbcqlTreeToggle` (`<leader>ST`) opens the explorer to the right of the editor. It expands the
-datasource attached to the editor buffer (and the database from its DSN) automatically.
+datasource attached to the editor buffer (and the database from its DSN) automatically. Its winbar
+names the panel, with a `g? keys` reminder on the right.
 
 | Key          | Action                                                     |
 |--------------|------------------------------------------------------------|
 | `<CR>`       | Expand / collapse (children load lazily)                   |
-| `R`          | Reload the node from the database (picks up new tables)    |
-| `r`          | Redraw                                                     |
+| `f`          | Jump to a loaded table via `vim.ui.select`                 |
+| `K`          | Show the table's structure in a float, like `K` on a table name in the editor: columns with their types and keys, then its indexes (on a column: its type and keys) |
 | `y`          | Yank the qualified, escaped name (db.table, backticked)     |
 | `i`          | Insert that name at the cursor in the editor               |
-| `f`          | Jump to a loaded table via `vim.ui.select`                 |
 | `<leader>Se` | Browse the table (`SELECT * ... LIMIT 1000`)               |
+| `R`          | Reload the node from the database (picks up new tables)    |
+| `r`          | Redraw                                                     |
+| `g?`         | Show this list of keys in a float                          |
+
+`K` reads the structure from the database each time, so it works without the language server and
+shows changes made since the node was expanded. It works on a table and on anything under it (its
+keys, indexes and their folders); on a column it describes the column.
 
 Set `ui = { icons = false }` if you do not use a Nerd Font.
 
