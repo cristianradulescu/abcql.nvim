@@ -536,6 +536,30 @@ describe("UI", function()
     end)
   end)
 
+  describe("tree browse key", function()
+    it("browses the table under the cursor with b", function()
+      UI.open()
+      UI.toggle_tree()
+      local Tree = require("abcql.ui.tree")
+      local original_browse = Tree.browse_table_data
+      local browsed
+      Tree.browse_table_data = function(node)
+        browsed = node
+      end
+      local ds_node = Tree.get_root().children[1]
+      local orders = { type = "table", name = "orders", level = 1, metadata = {} }
+      ds_node.expanded = true
+      ds_node.children = { orders }
+      UI.refresh_tree()
+      local tree_win = vim.fn.bufwinid(vim.fn.bufnr("[abcql] Data Sources"))
+      vim.api.nvim_set_current_win(tree_win)
+      vim.api.nvim_win_set_cursor(tree_win, { 2, 0 })
+      vim.cmd("normal b")
+      Tree.browse_table_data = original_browse
+      assert.are.equal(orders, browsed)
+    end)
+  end)
+
   describe("tree structure float", function()
     it("shows the structure of the table under the cursor on K", function()
       local Backend = require("abcql.backend")

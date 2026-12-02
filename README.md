@@ -652,7 +652,7 @@ names the panel, with a `g? keys` reminder on the right.
 | `K`          | Show the table's structure in a float, like `K` on a table name in the editor: columns with their types and keys, then its indexes (on a column: its type and keys) |
 | `y`          | Yank the qualified, escaped name (db.table, backticked)     |
 | `i`          | Insert that name at the cursor in the editor               |
-| `<leader>Se` | Browse the table (`SELECT * ... LIMIT 1000`)               |
+| `b`          | Browse the table (`SELECT * ... LIMIT 1000`); `<leader>Se` does the same |
 | `R`          | Reload the node from the database (picks up new tables)    |
 | `r`          | Redraw                                                     |
 | `g?`         | Show this list of keys in a float                          |

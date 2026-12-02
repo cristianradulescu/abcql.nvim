@@ -1050,7 +1050,7 @@ local TREE_KEYMAPS = {
       { { "y" }, use_tree_name(false), "yank the qualified name" },
       { { "i" }, use_tree_name(true), "insert the qualified name into the editor" },
       {
-        { "<leader>Se" },
+        { "b", "<leader>Se" },
         on_tree_node(function(node)
           require("abcql.ui.tree").browse_table_data(node, function() end)
         end),

@@ -27,6 +27,8 @@ breaking change.
   `highlight` group, like the editor's winbar.
 - Datasource tree nodes show how many children they have loaded, e.g. `shop (6)` or `Indexes (2)`
   (a table counts its columns).
+- `b` in the datasource tree browses the table under the cursor, like `<leader>Se` (which still
+  works).
 
 ### Changed
 
