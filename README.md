@@ -32,6 +32,8 @@ Run SQL queries, explore schemas, inspect results, and manage connections — al
 
 ## Installation
 
+Requires Neovim >= 0.11.0 and Go >= 1.26 (to build the backend). No other plugins are needed.
+
 > **Required step: build the backend.** `abcql.nvim` ships with `abcql-backend`, a Go binary that
 > executes your queries, and nothing runs until it is built. Run `make build` in the plugin directory
 > (or set `build = "make build"` in your plugin manager spec). **Re-run it after every plugin
@@ -44,12 +46,33 @@ Run SQL queries, explore schemas, inspect results, and manage connections — al
 {
   "cristianradulescu/abcql.nvim",
   version = "*", -- latest release (see Versioning); remove it to follow the main branch
-  dependencies = {
-    "nvim-lua/plenary.nvim",
-  },
   build = "make build",
   config = function()
-    require("abcql").setup()
+    -- Every option is optional; these are the defaults
+    require("abcql").setup({
+      datasources = {},         -- name = DSN or table; usually kept in .abcql.lua instead (see Datasources)
+      default = nil,            -- datasource attached to SQL buffers automatically
+      backend = {
+        path = nil,             -- custom path to abcql-backend
+        timeout_ms = 30000,     -- per-query timeout
+      },
+      ui = {
+        results_height = 0.4,   -- fraction of the screen (< 1) or absolute number of lines
+        tree_width = 30,        -- datasource tree width in columns
+        icons = true,           -- Nerd Font icons in the tree; false for plain ASCII
+        cell_max_width = 50,    -- truncate wider cells (K shows the full value)
+      },
+      query = {
+        confirm = "writes",     -- "always" | "writes" | "never": when to show the confirmation prompt
+        max_rows = 1000,        -- rows fetched for a statement without a LIMIT (0 = unlimited)
+        auto_limit = nil,       -- LIMIT added to SELECTs without one; nil = max_rows, 0/false = off
+        auto_attach = true,     -- reuse the last picked datasource for new SQL buffers
+        treesitter = true,      -- use the tree-sitter sql parser for statement boundaries if installed
+        lint_dangerous = true,  -- warn about and always confirm UPDATE/DELETE without WHERE and TRUNCATE
+        session = "oneshot",    -- "persistent": one connection per SQL buffer kept across runs (MySQL only)
+        history_rows = true,    -- false: query history keeps the SQL and outcome, not the result rows
+      },
+    })
 
     local abcql_ui = require("abcql.ui")
     vim.keymap.set({ "n" }, "<leader>SS", function() abcql_ui.open() end, { desc = "abcql open" })
@@ -316,33 +339,8 @@ trailing newline is dropped (`echo pw | secret-tool store ...` stores one).
 
 ### Plugin Options
 
-Everything below is optional; these are the defaults:
-
-```lua
-require("abcql").setup({
-  default = nil,            -- datasource attached to SQL buffers automatically (see above)
-  backend = {
-    path = nil,             -- custom path to abcql-backend
-    timeout_ms = 30000,     -- per-query timeout
-  },
-  ui = {
-    results_height = 0.4,   -- fraction of the screen (< 1) or absolute number of lines
-    tree_width = 30,        -- datasource tree width in columns
-    icons = true,           -- Nerd Font icons in the tree; false for plain ASCII
-    cell_max_width = 50,    -- truncate wider cells (K shows the full value)
-  },
-  query = {
-    confirm = "writes",     -- "always" | "writes" | "never": when to show the confirmation prompt
-    max_rows = 1000,        -- rows fetched for a statement without a LIMIT (0 = unlimited)
-    auto_limit = nil,       -- LIMIT added to SELECTs without one; nil = max_rows, 0/false = off
-    auto_attach = true,     -- reuse the last picked datasource for new SQL buffers
-    treesitter = true,      -- use the tree-sitter sql parser for statement boundaries if installed
-    lint_dangerous = true,  -- warn about and always confirm UPDATE/DELETE without WHERE and TRUNCATE
-    session = "oneshot",    -- "persistent": one connection per SQL buffer kept across runs (MySQL only)
-    history_rows = true,    -- false: query history keeps the SQL and outcome, not the result rows
-  },
-})
-```
+Every `setup()` option, with its default and a one-line description, is listed in the
+[lazy.nvim example](#using-lazynvim) under Installation. All of them are optional.
 
 ---
 
