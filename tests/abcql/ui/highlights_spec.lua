@@ -34,4 +34,29 @@ describe("ui.highlights", function()
     assert.is_not_nil(found)
     assert.equals("Alice", lines[4]:sub(found[3] + 1, found[4].end_col))
   end)
+
+  it("marks only SQL NULL (vim.NIL) as NULL, not the text 'NULL'", function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    local widths = { 4, 4 }
+    local lines = {
+      Format.create_top_border(widths),
+      Format.format_row({ "a", "b" }, widths),
+      Format.create_separator(widths),
+      Format.format_row({ vim.NIL, "NULL" }, widths),
+      Format.create_bottom_border(widths),
+    }
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    assert.equals("│ NULL │ NULL │", lines[4])
+    Highlights.apply_highlights(buf, { headers = { "a", "b" }, rows = { { vim.NIL, "NULL" } } }, 0, widths)
+    local groups = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, { 3, 0 }, { 3, -1 }, { details = true })) do
+      if m[4].hl_group == "AbcqlNull" or m[4].hl_group == "AbcqlString" then
+        groups[m[3]] = m[4].hl_group
+      end
+    end
+    local null_col = lines[4]:find("NULL", 1, true) - 1
+    local text_col = lines[4]:find("NULL", null_col + 2, true) - 1
+    assert.equals("AbcqlNull", groups[null_col])
+    assert.equals("AbcqlString", groups[text_col])
+  end)
 end)

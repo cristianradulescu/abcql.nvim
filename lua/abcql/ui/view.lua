@@ -5,6 +5,8 @@
 --- and export resolve rows through it, so they always act on what the user sees.
 local View = {}
 
+local Nulls = require("abcql.db.nulls")
+
 --- @class abcql.ViewFilter
 --- @field kind "eq"|"neq"|"null"|"not_null"|"text"
 --- @field col number|nil Column index (nil for a text filter matching any column)
@@ -29,21 +31,9 @@ function View.is_active(view)
   return view ~= nil and (view.sort ~= nil or #view.filters > 0)
 end
 
---- NULL cells arrive as the string "NULL" (or nil)
---- @param cell any
---- @return boolean
-local function is_null(cell)
-  return cell == nil or cell == vim.NIL or cell == "NULL"
-end
-
---- @param cell any
---- @return string
-local function cell_text(cell)
-  if is_null(cell) then
-    return "NULL"
-  end
-  return tostring(cell)
-end
+--- SQL NULL cells are vim.NIL (or nil); the text 'NULL' is a value like any other
+local is_null = Nulls.is_null
+local cell_text = Nulls.text
 
 --- Parse a decimal number (no hex: binary cells are rendered as 0x… and must stay strings)
 --- @param str string

@@ -3,10 +3,13 @@
 // former Lua formatters (abcql.export.*); the export flow (pickers, scope,
 // file name, clipboard) stays in Lua.
 //
-// Cells are strings as abcql-backend sends them, so SQL NULL is the text
-// "NULL". A missing or null cell (JSON null) is a NULL too where a format
-// tells NULLs apart (values, rows, insert, update), an empty field in
-// csv/tsv, null in json and NULL in markdown.
+// Cells are strings, and a missing or null cell (JSON null) is SQL NULL:
+// skipped by values and rows, NULL in insert, update and markdown, null in
+// json, and an empty field in csv/tsv. Unless the request has typed_nulls,
+// the text "NULL" (how abcql-backend exec writes a NULL cell) is SQL NULL
+// too, and csv/tsv print it as is. With typed_nulls (abcql.nvim sends it,
+// having turned the NULLs exec listed into nulls) the text "NULL" is a
+// value like any other, and a null cell is NULL in csv/tsv as before.
 package export
 
 import (
@@ -31,6 +34,9 @@ type Request struct {
 	Table string `json:"table"`
 	// KeyColumns are the 0-based columns update matches rows on.
 	KeyColumns []int `json:"key_columns"`
+	// TypedNulls says only null cells are SQL NULL; without it the text
+	// "NULL" is one too.
+	TypedNulls bool `json:"typed_nulls"`
 }
 
 // Result is the formatted output.
@@ -116,10 +122,10 @@ func cell(row []any, i int) (string, bool) {
 }
 
 // sqlValue returns a cell's text, ok false for SQL NULL (null, missing, or
-// the text "NULL").
-func sqlValue(row []any, i int) (string, bool) {
+// the text "NULL" unless typed).
+func sqlValue(row []any, i int, typed bool) (string, bool) {
 	s, ok := cell(row, i)
-	if !ok || s == "NULL" {
+	if !ok || (!typed && s == "NULL") {
 		return "", false
 	}
 	return s, true
@@ -137,7 +143,13 @@ func table(req *Request, field func(string) string, sep string) []string {
 	}
 	lines := []string{line(func(i int) string { return req.Headers[i] })}
 	for _, row := range req.Rows {
-		lines = append(lines, line(func(i int) string { s, _ := cell(row, i); return s }))
+		lines = append(lines, line(func(i int) string {
+			s, ok := cell(row, i)
+			if !ok && req.TypedNulls {
+				return "NULL"
+			}
+			return s
+		}))
 	}
 	return lines
 }
@@ -212,7 +224,7 @@ func nonNull(req *Request) []string {
 	var out []string
 	for _, row := range req.Rows {
 		for i := range req.Headers {
-			if s, ok := sqlValue(row, i); ok {
+			if s, ok := sqlValue(row, i, req.TypedNulls); ok {
 				out = append(out, s)
 			}
 		}
@@ -253,7 +265,7 @@ func values(req *Request) ([]string, error) {
 		numeric = numeric && IsNumber(v)
 	}
 	if !numeric {
-		q, err := quotingFor(req.Engine)
+		q, err := quotingFor(req)
 		if err != nil {
 			return nil, err
 		}
@@ -266,18 +278,19 @@ func values(req *Request) ([]string, error) {
 
 // quoting is how insert/update quote names and strings for an engine.
 type quoting struct {
-	d dialect.Dialect // nil: bare identifiers, MySQL string quoting
+	d     dialect.Dialect // nil: bare identifiers, MySQL string quoting
+	typed bool            // the request's TypedNulls
 }
 
-func quotingFor(engine string) (quoting, error) {
-	if engine == "" {
-		return quoting{}, nil
+func quotingFor(req *Request) (quoting, error) {
+	if req.Engine == "" {
+		return quoting{typed: req.TypedNulls}, nil
 	}
-	d, err := dialect.For(engine)
+	d, err := dialect.For(req.Engine)
 	if err != nil {
 		return quoting{}, err
 	}
-	return quoting{d: d}, nil
+	return quoting{d: d, typed: req.TypedNulls}, nil
 }
 
 func (q quoting) ident(name string) string {
@@ -290,7 +303,7 @@ func (q quoting) ident(name string) string {
 // literal is a cell as SQL: NULL, a bare number or BLOB hex (0xCAFE), else
 // a quoted string.
 func (q quoting) literal(row []any, i int) string {
-	s, ok := sqlValue(row, i)
+	s, ok := sqlValue(row, i, q.typed)
 	if !ok {
 		return "NULL"
 	}
@@ -323,7 +336,7 @@ func insert(req *Request) ([]string, error) {
 	if len(req.Rows) == 0 {
 		return nil, fmt.Errorf("No rows to insert")
 	}
-	q, err := quotingFor(req.Engine)
+	q, err := quotingFor(req)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +383,7 @@ func update(req *Request) ([]string, error) {
 	if len(req.Rows) == 0 {
 		return nil, fmt.Errorf("No rows to update")
 	}
-	q, err := quotingFor(req.Engine)
+	q, err := quotingFor(req)
 	if err != nil {
 		return nil, err
 	}

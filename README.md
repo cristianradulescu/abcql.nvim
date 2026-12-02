@@ -367,6 +367,10 @@ echo '{"engine":"mysql","host":"127.0.0.1","port":3306,"user":"root","database":
 echo '{"engine":"sqlite","database":"/path/to/app.db","sql":"select 1"}' | bin/abcql-backend exec
 ```
 
+Cells are strings, and a SQL NULL cell holds the text `"NULL"`. The response's `nulls` lists the
+0-based `[row, col]` of every SQL NULL cell, which is what tells it apart from a text value
+`'NULL'` (`select null, 'NULL'` answers `"rows":[["NULL","NULL"]]` with `"nulls":[[0,0]]`).
+
 `abcql-backend analyze` is the SQL text analysis abcql.nvim runs before every query: it splits
 `text` into statements and reports, for each, its position, first keyword, whether it writes,
 changes the schema or implicitly commits, why it is dangerous (UPDATE/DELETE without WHERE,
@@ -402,9 +406,10 @@ echo '{"engine":"sqlite","database":"/path/to/app.db","op":"columns","target":{"
 SQLite).
 
 `abcql-backend export` formats results (the formats of [Exporting Query Results](#exporting-query-results)):
-`{"format", "headers", "rows", "engine", "table", "key_columns"}` (rows of strings, `null` for no
-value; `engine` picks identifier and string quoting for `insert`/`update`; `key_columns` are the
-0-based `WHERE` columns of `update`) answers `{"lines", "extension", "charwise"}`, and
+`{"format", "headers", "rows", "engine", "table", "key_columns", "typed_nulls"}` (rows of strings,
+`null` for SQL NULL; without `typed_nulls: true` the text `"NULL"` is SQL NULL too, as `exec`
+writes it; `engine` picks identifier and string quoting for `insert`/`update`; `key_columns` are
+the 0-based `WHERE` columns of `update`) answers `{"lines", "extension", "charwise"}`, and
 `{"op": "list"}` lists the formats with their description and file extension:
 
 ```sh
@@ -624,7 +629,8 @@ trailing `;`/comment and before `FOR UPDATE`/`FOR SHARE`/`LOCK IN SHARE MODE`.
 Sorting and filtering work on the loaded rows only, without re-running the query; on a partial
 result (`auto LIMIT` / `max_rows` in the footer) they don't see the rows that weren't fetched.
 Text filters are case-insensitive substrings; numeric columns sort as numbers, NULLs first when
-ascending. Filters combine with AND and are listed in the footer (`12 of 1,000 rows • filter: …`).
+ascending. Only SQL NULL is a NULL: a text value `'NULL'` is shown as plain text (without the NULL
+highlight), sorts and filters as text, and is exported and followed (`gf`) as the string it is. Filters combine with AND and are listed in the footer (`12 of 1,000 rows • filter: …`).
 A new result, or moving through history, starts unsorted and unfiltered. Export and the cell keys
 (`K`, `yc`, `yr`, `yC`) act on what is shown.
 
@@ -766,5 +772,5 @@ Files are saved to your current working directory with auto-generated names like
 
 **JSON**
 - Array of objects, keys in column order, indented by two spaces
-- Values are strings, as shown; special characters (and odd column names) are escaped, so the file is always valid JSON
+- Values are strings, as shown, and SQL NULL is `null` (a text value `'NULL'` stays the string `"NULL"`); special characters (and odd column names) are escaped, so the file is always valid JSON
 - A column name that repeats (a join) appears once, with the last such column's value

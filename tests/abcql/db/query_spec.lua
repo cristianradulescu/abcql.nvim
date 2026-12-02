@@ -725,4 +725,46 @@ describe("Query", function()
       assert.is_false(Query.cancel())
     end)
   end)
+
+  describe("typed NULLs", function()
+    local adapter = {
+      build_backend_request = function(_, sql)
+        return { sql = sql }, nil
+      end,
+    }
+
+    it("turns the cells the backend lists as NULL into vim.NIL, keeping the text 'NULL'", function()
+      package.loaded["abcql.backend"].invoke_sync = function()
+        return { query_type = "select", headers = { "a", "b" }, rows = { { "NULL", "NULL" } }, nulls = { { 0, 1 } } }
+      end
+      local result = Query.execute_sync(adapter, "select")
+      assert.are.same({ { "NULL", vim.NIL } }, result.rows)
+      assert.is_true(result.typed_nulls)
+    end)
+
+    it("reads 'NULL' text as NULL when the response has no list", function()
+      package.loaded["abcql.backend"].invoke_sync = function()
+        return { query_type = "select", headers = { "a" }, rows = { { "NULL" } } }
+      end
+      assert.are.same({ { vim.NIL } }, Query.execute_sync(adapter, "select").rows)
+    end)
+
+    it("maps each batch result's own list", function()
+      package.loaded["abcql.backend"].invoke = function(_, callback)
+        callback({
+          results = {
+            { headers = { "a" }, rows = { { "NULL" } }, nulls = {} },
+            { headers = { "a" }, rows = { { "NULL" } }, nulls = { { 0, 0 } } },
+          },
+        }, nil)
+        return {}
+      end
+      local got
+      Query.execute_batch_async({}, { { sql = "a" }, { sql = "b" } }, function(results)
+        got = results
+      end)
+      assert.are.same({ { "NULL" } }, got[1].rows)
+      assert.are.same({ { vim.NIL } }, got[2].rows)
+    end)
+  end)
 end)

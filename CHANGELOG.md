@@ -49,6 +49,12 @@ breaking change.
 
 ### Fixed
 
+- A text value `'NULL'` is no longer mistaken for SQL NULL. The backend now reports which cells
+  are SQL NULL (`exec` responses gain a `nulls` list; cells keep the text `"NULL"`), so in the
+  results a text `'NULL'` is plain text without the NULL highlight, sorts and filters (`=`/`!`) as
+  text, is exported as a quoted string by `insert`/`update`/`values` and kept by `rows`, and can be
+  followed with `gf`/`K`. JSON export writes SQL NULL as `null` instead of the string `"NULL"`.
+  History entries saved by earlier releases read as before (every `NULL` text is SQL NULL).
 - JSON export of a result whose column names contain a quote or a backslash produces valid JSON
   (`jq` used to fail on it).
 - `:checkhealth abcql` no longer reports the tree-sitter `sql` parser as found when it isn't

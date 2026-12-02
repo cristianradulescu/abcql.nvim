@@ -1,5 +1,7 @@
 local M = {}
 
+local Nulls = require("abcql.db.nulls")
+
 -- Box-drawing characters for table borders
 -- Using Unicode box-drawing block (U+2500-U+257F)
 M.border = {
@@ -114,7 +116,7 @@ function M.calculate_column_widths(columns, rows, max_width)
   for _, row in ipairs(rows) do
     for i = 1, #widths do
       local cell = row[i]
-      local cell_str = cell == nil and "NULL" or tostring(cell)
+      local cell_str = Nulls.text(cell)
       -- Sanitize for consistent width calculation
       cell_str = M.sanitize_for_display(cell_str)
       local cell_len = vim.fn.strdisplaywidth(cell_str)
@@ -143,7 +145,7 @@ function M.format_row(row, widths)
   local cells = {}
   for i = 1, #widths do
     local cell = row[i]
-    local cell_str = cell == nil and "NULL" or tostring(cell)
+    local cell_str = Nulls.text(cell)
     -- Sanitize for single-line display
     cell_str = M.sanitize_for_display(cell_str)
     local width = widths[i]

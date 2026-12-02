@@ -38,6 +38,8 @@ function Follow.targets(datasource, database, sql, results, row_idx, col_idx, ca
     headers = results.headers,
     column = col_idx - 1,
     row = row,
+    -- NULL cells are vim.NIL (JSON null); the text 'NULL' is a value that can be followed
+    typed_nulls = true,
   }
   require("abcql.lsp").request(datasource.name, "abcql/follow", params, function(err, result)
     if err then
@@ -99,7 +101,7 @@ function Follow.preview_lines(target, result, err, width)
   for i = 1, #result.headers do
     local header = result.headers[i]
     local value = row[i]
-    value = (value == nil or value == vim.NIL) and "NULL" or tostring(value)
+    value = require("abcql.db.nulls").text(value)
     value = truncate((value:gsub("\r?\n", " ↵ ")), value_width)
     local pad = string.rep(" ", name_width - vim.fn.strdisplaywidth(header))
     table.insert(lines, "  " .. header .. pad .. "  " .. value)

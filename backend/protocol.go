@@ -82,17 +82,23 @@ type ProxyConfig struct {
 // and downstream code (ui/format.lua, export/*) expects headers/rows to
 // always be tables, never absent/null.
 type Response struct {
-	QueryType    string     `json:"query_type,omitempty"`
-	Headers      []string   `json:"headers"`
-	Rows         [][]string `json:"rows"`
-	RowCount     int        `json:"row_count"`
-	AffectedRows int64      `json:"affected_rows"`
-	MatchedRows  int64      `json:"matched_rows"`
-	ChangedRows  int64      `json:"changed_rows"`
-	Warnings     int        `json:"warnings"`
-	Truncated    bool       `json:"truncated,omitempty"`
-	DurationMs   float64    `json:"duration_ms,omitempty"`
-	Error        string     `json:"error,omitempty"`
+	QueryType string     `json:"query_type,omitempty"`
+	Headers   []string   `json:"headers"`
+	Rows      [][]string `json:"rows"`
+	// Nulls lists the 0-based [row, col] of every SQL NULL cell. Such a cell
+	// still holds the text "NULL" (as before this field existed), so Nulls is
+	// what tells it from a text value 'NULL'. A statement's response always
+	// has the list (maybe empty); omitzero leaves it out of batch envelopes and
+	// errors, where it is nil.
+	Nulls        [][2]int `json:"nulls,omitzero"`
+	RowCount     int      `json:"row_count"`
+	AffectedRows int64    `json:"affected_rows"`
+	MatchedRows  int64    `json:"matched_rows"`
+	ChangedRows  int64    `json:"changed_rows"`
+	Warnings     int      `json:"warnings"`
+	Truncated    bool     `json:"truncated,omitempty"`
+	DurationMs   float64  `json:"duration_ms,omitempty"`
+	Error        string   `json:"error,omitempty"`
 	// Results and FailedIndex are only set for a batch request: one Response
 	// per statement that succeeded, and, when a statement failed, its 0-based
 	// index (Error then holds its message and later statements were not run).

@@ -62,8 +62,20 @@ describe("Export", function()
       rows = { { "1", "a" }, { "2", vim.NIL } },
       engine = "mysql",
       table = "users",
+      typed_nulls = false,
       key_columns = { 0, 1 },
     }, exports[1])
+  end)
+
+  it("says when the result's NULLs are typed, and slices keep that", function()
+    response = { lines = { "x" }, extension = "csv" }
+    local typed = { headers = { "id" }, rows = { { "NULL" }, { vim.NIL } }, typed_nulls = true }
+    Export.export("csv", typed, { clipboard = true })
+    assert.is_true(exports[1].typed_nulls)
+    local target = { col = 1, row = typed.rows[1] }
+    for _, scope in ipairs({ "cell", "row", "column" }) do
+      assert.is_true(Export.slice(typed, scope, target).typed_nulls, scope)
+    end
   end)
 
   it("copies the lines to the clipboard registers instead of writing a file", function()
@@ -298,6 +310,21 @@ describe_backend("Export with abcql-backend", function()
     assert.are.equal(
       'INSERT INTO "t" ("id", "na""me")',
       vim.split(copy("insert", { table = "t", engine = "sqlite" }), "\n")[1]
+    )
+  end)
+
+  it("exports the text 'NULL' as text when NULLs are typed", function()
+    local data = { headers = { "id", "v" }, rows = { { "1", "NULL" }, { "2", vim.NIL } }, typed_nulls = true }
+    local function copy(format, context)
+      local res = Export.export(format, data, { clipboard = true, context = context })
+      assert.is_true(res.success, res.error)
+      return vim.fn.getreg('"')
+    end
+    assert.are.same({ { id = "1", v = "NULL" }, { id = "2", v = vim.NIL } }, vim.json.decode(copy("json")))
+    assert.are.equal("id,v\n1,NULL\n2,NULL\n", copy("csv"))
+    assert.are.equal(
+      "INSERT INTO `t` (`id`, `v`)\nVALUES\n  (1, 'NULL'),\n  (2, NULL);\n",
+      copy("insert", { table = "t", engine = "mysql" })
     )
   end)
 end)

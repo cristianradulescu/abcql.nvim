@@ -365,15 +365,8 @@ local function get_cell_at_cursor()
   }
 end
 
---- Convert a cell value to its display string
---- @param value any
---- @return string
-local function cell_to_string(value)
-  if value == nil then
-    return "NULL"
-  end
-  return tostring(value)
-end
+--- Convert a cell value to its display string ("NULL" for SQL NULL)
+local cell_to_string = require("abcql.db.nulls").text
 
 --- Configured datasource of the shown result and the database its query ran in
 --- @return Datasource|nil datasource
@@ -443,7 +436,7 @@ local function show_cell_popup()
   end, { buffer = buf, desc = "Yank full cell value" })
 
   local datasource, database = result_datasource()
-  if datasource and value ~= "NULL" then
+  if datasource and not require("abcql.db.nulls").is_null(cell.value) then
     local results = state.current_results
     local query = (state.display_opts or {}).query
     local Follow = require("abcql.db.follow")
@@ -1699,7 +1692,8 @@ function UI.display(results, results_title, opts)
   -- no sort or filter
 
   if type(results) == "table" then
-    state.current_results = results
+    -- Results that didn't come through Query (abcql.db.nulls): the "NULL" text is SQL NULL
+    state.current_results = require("abcql.db.nulls").ensure(results)
     state.current_view = require("abcql.ui.view").new()
   else
     state.current_results = nil

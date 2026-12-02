@@ -1,3 +1,4 @@
+local Nulls = require("abcql.db.nulls")
 local View = require("abcql.ui.view")
 
 describe("abcql.ui.view", function()
@@ -7,7 +8,7 @@ describe("abcql.ui.view", function()
   local function column(view, col)
     local out = {}
     for _, i in ipairs(View.compute(results, view)) do
-      table.insert(out, results.rows[i][col])
+      table.insert(out, Nulls.text(results.rows[i][col]))
     end
     return out
   end
@@ -18,8 +19,8 @@ describe("abcql.ui.view", function()
       rows = {
         { "1", "Alice", "10", "2024-03-01 10:00:00", "0x0A" },
         { "2", "bob", "9", "2024-01-15 08:30:00", "0xFF" },
-        { "3", "Carol", "NULL", "2023-12-31 23:59:59", "NULL" },
-        { "4", "dave", "100", "NULL", "0x01" },
+        { "3", "Carol", vim.NIL, "2023-12-31 23:59:59", vim.NIL },
+        { "4", "dave", "100", vim.NIL, "0x01" },
         { "5", "Eve", "9", "2024-01-15 08:30:00", "0x0B" },
       },
     }
@@ -111,14 +112,30 @@ describe("abcql.ui.view", function()
     end)
 
     it("turns a NULL cell into IS NULL / IS NOT NULL", function()
-      assert.are.same({ kind = "null", col = 3 }, View.cell_filter(3, "NULL"))
+      assert.are.same({ kind = "null", col = 3 }, View.cell_filter(3, vim.NIL))
       assert.are.same({ kind = "not_null", col = 3 }, View.cell_filter(3, nil, true))
       local view = View.new()
-      View.add_filter(view, View.cell_filter(3, "NULL"))
+      View.add_filter(view, View.cell_filter(3, vim.NIL))
       assert.are.same({ 3 }, View.compute(results, view))
       view = View.new()
-      View.add_filter(view, View.cell_filter(3, "NULL", true))
+      View.add_filter(view, View.cell_filter(3, vim.NIL, true))
       assert.are.same({ 1, 2, 4, 5 }, View.compute(results, view))
+    end)
+
+    it("treats the text 'NULL' as a value, not as SQL NULL", function()
+      results.rows[1][3] = "NULL"
+      assert.are.same({ kind = "eq", col = 3, value = "NULL" }, View.cell_filter(3, "NULL"))
+      local view = View.new()
+      View.add_filter(view, View.cell_filter(3, "NULL"))
+      assert.are.same({ 1 }, View.compute(results, view))
+      view = View.new()
+      View.add_filter(view, View.cell_filter(3, vim.NIL))
+      assert.are.same({ 3 }, View.compute(results, view))
+      -- a text cell makes the column text, and the real NULL still sorts first
+      view = View.new()
+      View.cycle_sort(view, 3)
+      assert.are.same({ "NULL", "100", "9", "9", "NULL" }, column(view, 3))
+      assert.are.same(3, View.compute(results, view)[1])
     end)
 
     it("matches text case-insensitively in any column", function()
@@ -171,7 +188,7 @@ describe("abcql.ui.view", function()
     it("describes filters and sort for the footer", function()
       local view = View.new()
       View.add_filter(view, View.cell_filter(2, "O'Brien"))
-      View.add_filter(view, View.cell_filter(3, "NULL", true))
+      View.add_filter(view, View.cell_filter(3, vim.NIL, true))
       View.add_filter(view, View.parse_text_filter("x", results.headers))
       View.add_filter(view, View.parse_text_filter("name:y", results.headers))
       View.cycle_sort(view, 4)

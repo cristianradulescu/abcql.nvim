@@ -1,6 +1,8 @@
 --- Highlight groups for abcql results pane
 local M = {}
 
+local Nulls = require("abcql.db.nulls")
+
 --- Namespace for abcql extmarks
 M.ns = vim.api.nvim_create_namespace("abcql_results")
 
@@ -191,7 +193,8 @@ function M.apply_highlights(buf, results, line_offset, widths)
     local row_positions = M.column_starts(lines[row_idx + 3] or "", widths)
     for i, col_info in ipairs(row_positions) do
       local cell = row[i]
-      local cell_str = cell == nil and "NULL" or tostring(cell)
+      local null = Nulls.is_null(cell)
+      local cell_str = Nulls.text(cell)
       local start_byte = col_info.start - 1 -- 0-indexed
 
       -- Calculate actual byte length of the cell content (might be truncated)
@@ -204,7 +207,8 @@ function M.apply_highlights(buf, results, line_offset, widths)
       local end_byte = start_byte + #actual_str
 
       local cell_hl
-      if cell == nil or cell_str == "NULL" then
+      -- only SQL NULL: a text value 'NULL' is highlighted as the string it is
+      if null then
         cell_hl = "AbcqlNull"
       elseif is_boolean(cell_str) then
         cell_hl = "AbcqlBoolean"

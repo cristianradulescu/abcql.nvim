@@ -96,9 +96,15 @@ changed_rows, warnings, duration_ms}` on success, `{error}` on failure, always v
 No daemon, no connection pooling — same shell-per-query shape as before, but the backend holds a real
 `database/sql` + `go-sql-driver/mysql` connection instead of text-scraping the `mysql` CLI's output.
 SOCKS5 proxying is dialed natively in Go (`backend/proxy.go`, `golang.org/x/net/proxy`) rather than
-wrapping the process with `proxychains4`. NULL cells are still serialized as the literal string
-`"NULL"` (not JSON `null`) so `abcql.ui.format`/`abcql.ui.highlights` don't need to special-case
-`vim.NIL`.
+wrapping the process with `proxychains4`. NULL cells are serialized as the literal string `"NULL"`
+(not JSON `null`, so older consumers keep working), and every statement's response carries `nulls`:
+the 0-based `[row, col]` of each SQL NULL cell (`collectRows`; `omitzero` keeps it off batch
+envelopes). Lua turns those cells into `vim.NIL` as soon as a response is mapped
+(`to_query_result` → `abcql.db.nulls.apply`, which marks the result `typed_nulls = true`); from
+then on SQL NULL is `vim.NIL` and the text `'NULL'` is an ordinary value. Use `Nulls.is_null` /
+`Nulls.text` (never compare with `"NULL"`) in renderer, view, popup and follow code. A result that
+isn't typed (history from before typed NULLs, a response without `nulls`) gets the old rule, every
+`"NULL"` text is NULL, via `Nulls.ensure` in `Storage.read_entry` and `UI.display`.
 
 `abcql.db.adapter.base:build_backend_request` builds that JSON request generically from `self.config`
 (host/port/user/password/database/options/proxy — already parsed by
@@ -353,7 +359,8 @@ CREATE/RENAME statements; dangerous statements through `sqltext.Dangerous` unles
 (`textPosition`) and debounced per document (300 ms) on the server. Code actions carry `command`s
 (`abcql.run` `{uri, line}`, `abcql.browse` `{sql, uri}`) that Neovim runs through the client's
 `commands` (`abcql.run` → `Query.execute_at_line`), or `WorkspaceEdit`s (expand `*`, INSERT
-template). `abcql/follow` takes `{query, database, headers, column (0-based), row}` and answers
+template). `abcql/follow` takes `{query, database, headers, column (0-based), row, typed_nulls}`
+(Lua sends `typed_nulls = true`: only a `null` cell is NULL, the text `"NULL"` is followed) and answers
 `{targets: [{label, database, table, ref_database, ref_table, columns, ref_columns, col_indices,
 sql | error}], schema_status}`: the FKs of the query's tables containing the column (a composite key
 needs all its columns in the result), with the `SELECT` of the referenced row quoted by the
@@ -499,8 +506,10 @@ with `Backend.call_sync("export", ...)` (`Export.TIMEOUT_MS`), the context's `en
 (`adapter.ENGINE` of the result's datasource; none leaves identifiers bare) and `key_indices`
 made 0-based. `abcql.export.registry` is the `list` answer, loaded once per session (a failure
 isn't cached); unknown format names are refused in Lua, a formatter's error comes back as `Export
-formatting failed: <message>`. Cells are strings with SQL NULL as `"NULL"` (or `vim.NIL`/missing →
-JSON `null`); values/rows/insert/update treat both as NULL, and values/insert/update quote strings
+formatting failed: <message>`. Cells are strings with SQL NULL as `vim.NIL` (JSON `null`), and the
+request carries the result's `typed_nulls` (`slice` keeps it), so the text `"NULL"` is exported as
+text; without the flag (standalone callers) `"NULL"` is NULL too. JSON writes `null`, csv/tsv
+write `NULL` for a typed NULL; values/rows/insert/update treat NULL as NULL, and values/insert/update quote strings
 with the engine's `QuoteString` (MySQL-style without one). JSON needs no `jq`: keys in column
 order, two-space indent like `jq .`. The export context's table
 (INSERT/UPDATE formats) comes from `display_opts.tables`, the analysed tables of the statement a

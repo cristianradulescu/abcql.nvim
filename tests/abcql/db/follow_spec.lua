@@ -49,6 +49,7 @@ describe("Follow", function()
           headers = { "id", "customer_id" },
           column = 1,
           row = { "7", "42" },
+          typed_nulls = true,
         },
       }, requests[1])
       assert.are.same({ target }, got)

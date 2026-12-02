@@ -86,7 +86,7 @@ func TestFollowSQL(t *testing.T) {
 	d := dialect.MySQL{}
 	build := func(current, sql string, headers []string, col int, row ...any) (string, string) {
 		target := followTargets(cache, "shop", sql, headers, col)[0]
-		out, err := followSQL(cache, d, current, &target, row)
+		out, err := followSQL(cache, d, current, &target, row, false)
 		if err != nil {
 			return "", err.Error()
 		}
@@ -129,6 +129,18 @@ func TestFollowRequest(t *testing.T) {
 		Column: 1, Row: []any{"7", "42"}})
 	if res.SchemaStatus != statusLoaded || len(res.Targets) != 1 || res.Targets[0].SQL != "SELECT * FROM `Customers` WHERE `id` = 42" {
 		t.Errorf("got %+v", res)
+	}
+
+	// A text 'NULL' key is followed when the row's NULLs are typed; null is still NULL.
+	res = s.follow(FollowParams{Query: "SELECT * FROM orders", Database: "shop", Headers: []string{"id", "customer_id"},
+		Column: 1, Row: []any{"7", "NULL"}, TypedNulls: true})
+	if len(res.Targets) != 1 || res.Targets[0].SQL != "SELECT * FROM `Customers` WHERE `id` = 'NULL'" {
+		t.Errorf("typed text NULL: %+v", res)
+	}
+	res = s.follow(FollowParams{Query: "SELECT * FROM orders", Database: "shop", Headers: []string{"id", "customer_id"},
+		Column: 1, Row: []any{"7", nil}, TypedNulls: true})
+	if len(res.Targets) != 1 || res.Targets[0].Error != "customer_id is NULL, it references nothing" {
+		t.Errorf("typed NULL: %+v", res)
 	}
 
 	s.cache = nil

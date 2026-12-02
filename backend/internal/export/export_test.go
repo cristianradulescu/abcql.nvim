@@ -267,3 +267,32 @@ func TestDisplayWidth(t *testing.T) {
 		}
 	}
 }
+
+// With typed_nulls only a null cell is SQL NULL; the text "NULL" is a value.
+func TestTypedNulls(t *testing.T) {
+	h := []string{"id", "v"}
+	typed := func(format string, rows ...[]any) Request {
+		return Request{Format: format, Headers: h, Rows: rowsOf(rows...), TypedNulls: true, Engine: "mysql", Table: "t"}
+	}
+	mustLines(t, typed("csv", []any{"1", nil}, []any{"2", "NULL"}), "id,v", "1,NULL", "2,NULL")
+	mustLines(t, typed("tsv", []any{"1", nil}), "id\tv", "1\tNULL")
+	mustLines(t, typed("json", []any{"1", nil}, []any{"2", "NULL"}),
+		"[", "  {", `    "id": "1",`, `    "v": null`, "  },", "  {", `    "id": "2",`, `    "v": "NULL"`, "  }", "]")
+	mustLines(t, typed("insert", []any{"1", nil}, []any{"2", "NULL"}),
+		"INSERT INTO `t` (`id`, `v`)", "VALUES", "  (1, NULL),", "  (2, 'NULL');")
+	update := typed("update", []any{"1", "NULL"}, []any{nil, "x"})
+	update.KeyColumns = []int{1}
+	mustLines(t, update,
+		"UPDATE `t` SET `id` = 1 WHERE `v` = 'NULL';", "UPDATE `t` SET `id` = NULL WHERE `v` = 'x';")
+	mustLines(t, typed("values", []any{"1", nil}, []any{"2", "NULL"}), "'1', '2', 'NULL'")
+	mustLines(t, typed("rows", []any{nil, "NULL"}), "NULL")
+	mustFail(t, typed("rows", []any{nil, nil}), "No non-NULL values")
+
+	// Without the flag the text "NULL" is SQL NULL, as before.
+	legacy := typed("json", []any{"1", "NULL"})
+	legacy.TypedNulls = false
+	mustLines(t, legacy, "[", "  {", `    "id": "1",`, `    "v": "NULL"`, "  }", "]")
+	legacy = typed("insert", []any{"1", "NULL"})
+	legacy.TypedNulls = false
+	mustLines(t, legacy, "INSERT INTO `t` (`id`, `v`)", "VALUES", "  (1, NULL);")
+}

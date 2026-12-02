@@ -20,8 +20,11 @@ type FollowParams struct {
 	Headers  []string `json:"headers"`
 	// Column is the 0-based index of the cell's column in Headers.
 	Column int `json:"column"`
-	// Row holds the result row's cells; null or "NULL" is NULL.
+	// Row holds the result row's cells; null is NULL, and so is the text
+	// "NULL" unless TypedNulls is set.
 	Row []any `json:"row"`
+	// TypedNulls says only null cells are NULL (abcql.nvim sends it).
+	TypedNulls bool `json:"typed_nulls"`
 }
 
 // FollowTarget is a foreign key a result column belongs to.
@@ -149,14 +152,15 @@ func isNumericType(typ string) bool {
 
 var numberRe = regexp.MustCompile(`^-?[0-9]+\.?[0-9]*$`)
 
-// cellText is a cell's text and whether it is NULL.
-func cellText(row []any, i int) (string, bool) {
+// cellText is a cell's text and whether it is NULL: null or missing, or the
+// text "NULL" unless typed.
+func cellText(row []any, i int, typed bool) (string, bool) {
 	if i < 0 || i >= len(row) || row[i] == nil {
 		return "", true
 	}
 	switch v := row[i].(type) {
 	case string:
-		return v, v == "NULL"
+		return v, !typed && v == "NULL"
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64), false
 	case bool:
@@ -168,14 +172,14 @@ func cellText(row []any, i int) (string, bool) {
 // followSQL builds the SELECT of the row a target points at: a number in a
 // numeric column is left bare, any other value quoted. A table outside the
 // connection's database is qualified.
-func followSQL(cache *Cache, d dialect.Dialect, current string, t *FollowTarget, row []any) (string, error) {
+func followSQL(cache *Cache, d dialect.Dialect, current string, t *FollowTarget, row []any, typed bool) (string, error) {
 	refTypes := map[string]string{}
 	for _, c := range cache.Columns(t.RefDatabase, t.RefTable) {
 		refTypes[sqlcontext.Lower(c.Name)] = c.Type
 	}
 	conds := make([]string, len(t.RefColumns))
 	for i, refCol := range t.RefColumns {
-		value, null := cellText(row, t.ColIndices[i])
+		value, null := cellText(row, t.ColIndices[i], typed)
 		if null {
 			return "", fmt.Errorf("%s is NULL, it references nothing", t.Columns[i])
 		}
@@ -196,7 +200,7 @@ func followSQL(cache *Cache, d dialect.Dialect, current string, t *FollowTarget,
 func followCell(cache *Cache, d dialect.Dialect, current string, p FollowParams) []FollowTarget {
 	targets := followTargets(cache, p.Database, p.Query, p.Headers, p.Column)
 	for i := range targets {
-		sql, err := followSQL(cache, d, current, &targets[i], p.Row)
+		sql, err := followSQL(cache, d, current, &targets[i], p.Row, p.TypedNulls)
 		if err != nil {
 			targets[i].Error = err.Error()
 		} else {

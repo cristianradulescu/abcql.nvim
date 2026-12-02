@@ -331,6 +331,28 @@ describe("UI", function()
       assert.are.equal(3, #UI.get_current_results().rows)
     end)
 
+    it("treats the text 'NULL' of a typed result as a value", function()
+      UI.display({
+        headers = { "id", "name", "total" },
+        rows = { { "1", "NULL", "10" }, { "2", vim.NIL, "9" } },
+        row_count = 2,
+        typed_nulls = true,
+      })
+      press("=", 4, "name")
+      assert.are.same({ "1" }, ids())
+      assert.are.equal(" 1 of 2 rows • filter: name = 'NULL'", results_lines()[#results_lines()])
+      press("X", 4, "id")
+      press("=", 5, "name")
+      assert.are.same({ "2" }, ids())
+      assert.are.equal(" 1 of 2 rows • filter: name IS NULL", results_lines()[#results_lines()])
+    end)
+
+    it("reads the text 'NULL' of an untyped result (older history) as SQL NULL", function()
+      local results = UI.get_current_results()
+      assert.is_true(results.typed_nulls)
+      assert.are.equal(vim.NIL, results.rows[3][3])
+    end)
+
     it("follows the foreign key of the cell under the cursor with gf", function()
       local Follow = require("abcql.db.follow")
       local original_follow = Follow.follow

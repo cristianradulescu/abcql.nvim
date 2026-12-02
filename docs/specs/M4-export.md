@@ -123,8 +123,8 @@ history, so it is the last step and can be deferred to its own release.
 
 ## Implementation notes
 
-- **Steps 1 to 5 are done; step 6 (typed NULLs) is deferred** to its own release, as the spec
-  allows. Exports still treat the text `NULL` as SQL NULL.
+- **Steps 1 to 5 shipped first; step 6 (typed NULLs) followed in its own change**, see "Typed
+  NULLs" below.
 - **One quoting implementation.** A security review of M3 found that MySQL's
   `dialect.QuoteString` didn't escape backslashes, so a foreign-key value such as `\' OR 1=1 -- `
   could end the literal in the follow `SELECT` (the Lua `escape_value` it replaced had the same
@@ -146,3 +146,18 @@ history, so it is the last step and can be deferred to its own release.
 - **Removed:** the Lua formatters and their specs, `Export.register_format`,
   `Registry.register`/`has`, the adapters' `escape_identifier`/`escape_value`, and the `jq` health
   check. `Export.export_csv`/`export_tsv`/`export_json` and `list_formats` stay.
+- **Typed NULLs (step 6).** Decisions: JSON export writes SQL NULL as `null`; the grid shows a
+  text `'NULL'` as plain text (no NULL highlight, no quotes). The backend part is as specced:
+  `exec` responses (each `results[]` entry, serve replies) carry `nulls`, 0-based `[row, col]`
+  pairs, always a list on a statement's response (`[]` when there are none) and absent from batch
+  envelopes (`omitzero`); cells keep `"NULL"`. **Deviation in Lua:** instead of carrying `nulls`
+  through `QueryResult`, history, `get_visible_results()` (re-indexed after sort and filter) and
+  the export request, `to_query_result` replaces the listed cells with `vim.NIL` once
+  (`abcql.db.nulls.apply`) and marks the result `typed_nulls`. Rows then describe themselves, so
+  sorting, filtering, slicing and the 1,000-row history cut need no index bookkeeping, and history
+  stores them as JSON `null`. Untyped results (history from earlier releases, a response without
+  `nulls`) get the old rule through `Nulls.ensure` in `Storage.read_entry` and `UI.display`.
+  For the same reason the export request gets a `typed_nulls` flag instead of `nulls` pairs (rows
+  already carry `null`): with it only `null` is NULL, without it the text `"NULL"` is NULL too, as
+  before. csv/tsv print a typed NULL as `NULL`, as they printed it before. `abcql/follow` gained
+  the same flag, so a text `'NULL'` key can be followed.

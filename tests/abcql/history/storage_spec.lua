@@ -152,6 +152,30 @@ describe("History Storage", function()
       assert.is_nil(loaded)
       assert.is_not_nil(err)
     end)
+
+    it("keeps typed NULLs as null, and the text 'NULL' as text", function()
+      local entry = {
+        id = Storage.generate_id(),
+        query = "SELECT a, b",
+        result = { headers = { "a", "b" }, rows = { { vim.NIL, "NULL" } }, row_count = 1, typed_nulls = true },
+      }
+      assert.is_true(Storage.write_entry(entry))
+      local loaded = Storage.read_entry(entry.id)
+      assert.are.same({ { vim.NIL, "NULL" } }, loaded.result.rows)
+      assert.is_true(loaded.result.typed_nulls)
+    end)
+
+    it("reads the 'NULL' text of an entry from before typed NULLs as SQL NULL", function()
+      local entry = {
+        id = Storage.generate_id(),
+        query = "SELECT a",
+        result = { headers = { "a" }, rows = { { "NULL" }, { "x" } }, row_count = 2 },
+      }
+      assert.is_true(Storage.write_entry(entry))
+      local loaded = Storage.read_entry(entry.id)
+      assert.are.same({ { vim.NIL }, { "x" } }, loaded.result.rows)
+      assert.is_true(loaded.result.typed_nulls)
+    end)
   end)
 
   describe("write_entry_async", function()

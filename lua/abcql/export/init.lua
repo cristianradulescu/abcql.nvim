@@ -68,6 +68,8 @@ function Export.export(format, results, opts)
     rows = results.rows,
     engine = context.engine,
     table = context.table,
+    -- NULL cells are vim.NIL (sent as null), so the text 'NULL' is exported as text
+    typed_nulls = results.typed_nulls == true,
     -- 0-based in the protocol
     key_columns = vim.tbl_map(function(i)
       return i - 1
@@ -135,12 +137,16 @@ function Export.slice(results, scope, target)
     if not (target.col and target.row) then
       return nil, "No cell under cursor"
     end
-    return { headers = { results.headers[target.col] }, rows = { { target.row[target.col] } } }
+    return {
+      headers = { results.headers[target.col] },
+      rows = { { target.row[target.col] } },
+      typed_nulls = results.typed_nulls,
+    }
   elseif scope == "row" then
     if not target.row then
       return nil, "No row under cursor"
     end
-    return { headers = results.headers, rows = { target.row } }
+    return { headers = results.headers, rows = { target.row }, typed_nulls = results.typed_nulls }
   elseif scope == "column" then
     if not (target.col and results.headers[target.col]) then
       return nil, "No column under cursor"
@@ -149,7 +155,7 @@ function Export.slice(results, scope, target)
     for i, row in ipairs(results.rows) do
       rows[i] = { row[target.col] }
     end
-    return { headers = { results.headers[target.col] }, rows = rows }
+    return { headers = { results.headers[target.col] }, rows = rows, typed_nulls = results.typed_nulls }
   end
   return nil, string.format("Unknown export scope '%s'", tostring(scope))
 end

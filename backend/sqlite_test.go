@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,15 +41,20 @@ func TestSQLiteRoundTrip(t *testing.T) {
 		t.Fatalf("insert = %+v, want write with 2 affected rows", resp)
 	}
 
-	resp = mustExec(t, path, "SELECT id, name, data, born, score, 'x' || name AS expr FROM t ORDER BY id")
+	resp = mustExec(t, path, "SELECT id, name, data, born, score, 'x' || name AS expr, 'NULL' AS text FROM t ORDER BY id")
 	if resp.QueryType != "select" {
 		t.Fatalf("query_type = %q, want select", resp.QueryType)
 	}
 	want := [][]string{
-		{"1", "ana", "0x00FF", "2024-03-05", "1.5", "xana"},
-		{"2", "NULL", "NULL", "NULL", "NULL", "NULL"},
+		{"1", "ana", "0x00FF", "2024-03-05", "1.5", "xana", "NULL"},
+		{"2", "NULL", "NULL", "NULL", "NULL", "NULL", "NULL"},
 	}
-	if strings.Join(resp.Headers, ",") != "id,name,data,born,score,expr" {
+	// The text 'NULL' column is not listed: only SQL NULLs are.
+	wantNulls := [][2]int{{1, 1}, {1, 2}, {1, 3}, {1, 4}, {1, 5}}
+	if fmt.Sprint(resp.Nulls) != fmt.Sprint(wantNulls) {
+		t.Errorf("nulls = %v, want %v", resp.Nulls, wantNulls)
+	}
+	if strings.Join(resp.Headers, ",") != "id,name,data,born,score,expr,text" {
 		t.Errorf("headers = %v", resp.Headers)
 	}
 	for i, row := range want {
@@ -256,5 +262,34 @@ func TestSQLiteBatchTimeoutStopsTheBatch(t *testing.T) {
 	}
 	if got := mustExec(t, path, "SELECT * FROM t"); got.RowCount != 0 {
 		t.Errorf("row_count = %d, want 0: later statements must not run and the open transaction must not be committed", got.RowCount)
+	}
+}
+
+func TestNullsInResponseJSON(t *testing.T) {
+	path := newSQLiteFile(t)
+	run := func(body map[string]any) string {
+		var out bytes.Buffer
+		raw, _ := json.Marshal(body)
+		runExec(bytes.NewReader(raw), &out)
+		return out.String()
+	}
+	if s := run(map[string]any{"engine": "sqlite", "database": path, "sql": "SELECT 'NULL' AS a"}); !strings.Contains(s, `"nulls":[]`) {
+		t.Errorf("select without NULLs = %s, want \"nulls\":[]", s)
+	}
+	if s := run(map[string]any{"engine": "sqlite", "database": path, "sql": "SELECT NULL AS a"}); !strings.Contains(s, `"nulls":[[0,0]]`) {
+		t.Errorf("select with a NULL = %s, want \"nulls\":[[0,0]]", s)
+	}
+	s := run(map[string]any{"engine": "sqlite", "database": path, "statements": []map[string]any{{"sql": "SELECT NULL"}}})
+	var resp struct {
+		Nulls   json.RawMessage `json:"nulls"`
+		Results []struct {
+			Nulls [][2]int `json:"nulls"`
+		} `json:"results"`
+	}
+	if err := json.Unmarshal([]byte(s), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Nulls != nil || len(resp.Results) != 1 || fmt.Sprint(resp.Results[0].Nulls) != "[[0 0]]" {
+		t.Errorf("batch = %s, want nulls only on the statement's result", s)
 	}
 }

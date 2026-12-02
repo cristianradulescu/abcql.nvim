@@ -87,6 +87,6 @@ together (see its spec).
 - [x] M1 SQL analysis in Go
 - [x] M2 Schema introspection and dialects
 - [x] M3 Language server in Go
-- [x] M4 Export formatting (typed NULLs deferred)
+- [x] M4 Export formatting (typed NULLs in a follow-up change)
 - [x] M5 Keyring access (macOS Keychain deferred)
 - [x] M6 History storage (optional): not needed as specced; a Lua-only fix instead (see its notes)

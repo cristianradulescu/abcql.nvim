@@ -215,6 +215,10 @@ function Storage.read_entry(id)
   if not entry then
     return nil, decode_err
   end
+  -- Entries written before typed NULLs hold "NULL" text for SQL NULL
+  if type(entry) == "table" then
+    require("abcql.db.nulls").ensure(entry.result)
+  end
 
   return entry, nil
 end

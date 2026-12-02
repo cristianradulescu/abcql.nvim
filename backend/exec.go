@@ -145,6 +145,7 @@ func execWrite(ctx context.Context, db execer, query string) (*Response, error) 
 		QueryType:    "write",
 		Headers:      []string{},
 		Rows:         [][]string{},
+		Nulls:        [][2]int{},
 		RowCount:     0,
 		AffectedRows: affected,
 		// MatchedRows/ChangedRows: database/sql doesn't expose the distinct
@@ -192,11 +193,13 @@ type rowScanner interface {
 }
 
 // collectRows drains rows into string cells, stopping after maxRows rows
-// (when maxRows > 0). The second return value reports whether more rows were
-// available beyond the cap. kinds holds one entry per column.
-func collectRows(rows rowScanner, kinds []columnKind, maxRows int) ([][]string, bool, error) {
+// (when maxRows > 0). It also returns the 0-based [row, col] of every SQL NULL
+// cell (the cell itself holds the text "NULL", see formatValue) and whether
+// more rows were available beyond the cap. kinds holds one entry per column.
+func collectRows(rows rowScanner, kinds []columnKind, maxRows int) ([][]string, [][2]int, bool, error) {
 	columnCount := len(kinds)
 	result := make([][]string, 0)
+	nulls := make([][2]int, 0)
 	values := make([]interface{}, columnCount)
 	scanDest := make([]interface{}, columnCount)
 	for i := range values {
@@ -210,21 +213,24 @@ func collectRows(rows rowScanner, kinds []columnKind, maxRows int) ([][]string, 
 			break
 		}
 		if err := rows.Scan(scanDest...); err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
 		row := make([]string, columnCount)
 		for i, v := range values {
+			if v == nil {
+				nulls = append(nulls, [2]int{len(result), i})
+			}
 			row[i] = formatValue(v, kinds[i])
 		}
 		result = append(result, row)
 	}
 	if !truncated {
 		if err := rows.Err(); err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
 	}
 
-	return result, truncated, nil
+	return result, nulls, truncated, nil
 }
 
 func execQuery(ctx context.Context, db execer, query string, maxRows int, kindFor func(*sql.ColumnType) columnKind) (*Response, error) {
@@ -239,7 +245,7 @@ func execQuery(ctx context.Context, db execer, query string, maxRows int, kindFo
 		return nil, err
 	}
 
-	result, truncated, err := collectRows(rows, columnKinds(rows, len(columns), kindFor), maxRows)
+	result, nulls, truncated, err := collectRows(rows, columnKinds(rows, len(columns), kindFor), maxRows)
 	if err != nil {
 		return nil, err
 	}
@@ -248,6 +254,7 @@ func execQuery(ctx context.Context, db execer, query string, maxRows int, kindFo
 		QueryType: "select",
 		Headers:   columns,
 		Rows:      result,
+		Nulls:     nulls,
 		RowCount:  len(result),
 		Truncated: truncated,
 	}, nil
@@ -255,8 +262,8 @@ func execQuery(ctx context.Context, db execer, query string, maxRows int, kindFo
 
 // formatValue converts a scanned column value to its canonical text form,
 // matching what the mysql CLI would have printed (including the literal
-// string "NULL" for SQL NULL, since the rest of the plugin already renders
-// and highlights based on that convention). Binary values are rendered as a
+// string "NULL" for SQL NULL, kept for consumers that predate the response's
+// nulls list, which is what tells a NULL from the text 'NULL'). Binary values are rendered as a
 // 0x-prefixed hex literal (valid MySQL syntax, so a copied cell can be pasted
 // back into a query) instead of raw bytes, which would otherwise be mangled
 // into U+FFFD by JSON encoding and break the results table layout; BIT

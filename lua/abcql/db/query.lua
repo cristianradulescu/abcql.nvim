@@ -1,6 +1,7 @@
 local Analysis = require("abcql.db.analysis")
 local Backend = require("abcql.backend")
 local Limit = require("abcql.db.limit")
+local Nulls = require("abcql.db.nulls")
 local Sessions = require("abcql.db.session")
 local Statements = require("abcql.db.statements")
 local Status = require("abcql.ui.status")
@@ -8,17 +9,18 @@ local Status = require("abcql.ui.status")
 ---@class abcql.db.Query
 local Query = {}
 
----@alias QueryResult { headers: string[], rows: table[], row_count: number, query_type: string?, affected_rows: number?, matched_rows: number?, changed_rows: number?, warnings: number?, duration_ms: number?, truncated: boolean?, auto_limit: number? }
+---@alias QueryResult { headers: string[], rows: table[], row_count: number, query_type: string?, affected_rows: number?, matched_rows: number?, changed_rows: number?, warnings: number?, duration_ms: number?, truncated: boolean?, auto_limit: number?, typed_nulls: boolean? } -- a SQL NULL cell is vim.NIL (abcql.db.nulls)
 
 --- Currently running query, if any
 --- @type { handle: table|nil, query: string, datasource: Datasource, started: number }|nil
 local running = nil
 
---- Map a raw abcql-backend response into the QueryResult shape used by the rest of the plugin
+--- Map a raw abcql-backend response into the QueryResult shape used by the rest of the plugin.
+--- SQL NULL cells become vim.NIL (the response's `nulls`), so the text 'NULL' stays text.
 --- @param response table Decoded JSON response from abcql-backend
 --- @return QueryResult
 local function to_query_result(response)
-  return {
+  return Nulls.apply({
     headers = response.headers or {},
     rows = response.rows or {},
     row_count = response.row_count or 0,
@@ -29,7 +31,7 @@ local function to_query_result(response)
     warnings = response.warnings,
     duration_ms = response.duration_ms,
     truncated = response.truncated == true,
-  }
+  }, response.nulls)
 end
 
 --- Execute a query asynchronously via abcql-backend
