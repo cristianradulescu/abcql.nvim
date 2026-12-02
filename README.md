@@ -249,11 +249,16 @@ return {
 }
 ```
 
-#### Linux Keyring Secrets (secret-tool)
+#### Linux Keyring Secrets
 
-On Linux (GNOME Keyring / Secret Service), you can keep database passwords out of config files and environment variables.
+On Linux you can keep database passwords out of config files and environment variables, in the
+keyring that implements the freedesktop Secret Service: GNOME Keyring, KDE Wallet, or KeePassXC
+with its Secret Service integration. `abcql-backend` talks to it over D-Bus; no other tool is
+needed.
 
-1. Store the secret in keyring:
+1. Store the secret in the keyring: `:AbcqlDatasourceAdd` / `:AbcqlDatasourceUpdate` can do it for
+   you, or use `secret-tool` (package `libsecret-tools`) or any keyring UI, with the attributes
+   `service` and `account`:
 
 ```bash
 secret-tool store --label="abcql prod password" service abcql account prod-db-password
@@ -275,17 +280,17 @@ return {
 }
 ```
 
-`provider` is optional and defaults to `"secret-tool"`.
+`provider` is optional: `"secret-tool"` (the default, the name earlier releases used) and
+`"secret-service"` both mean the Secret Service.
 
 The secret is looked up the first time the datasource is used (attaching it, which loads the
 schema for completion, or running a query), not at startup, and then kept in memory for the rest
 of the session; `:AbcqlDatasourceReload` drops it, so it is looked up again on next use. A lookup
 that fails (secret missing, keyring locked) is shown as that query's error and retried on the next
-one. `secret-tool` is given 20 seconds; a keyring that does not answer in time is reported as a
-timeout. The secret is used exactly as stored (only the newline `secret-tool` may print is
-dropped), so leading or trailing spaces are kept.
-
-> **Requirements:** install `secret-tool` (package `libsecret-tools` on Debian/Ubuntu).
+one. A locked keyring shows its unlock prompt; the whole lookup is given 20 seconds, and a prompt
+not answered in time is dismissed and reported as a timeout. The secret travels over an encrypted
+Secret Service session and is used as stored, leading or trailing spaces included; only one
+trailing newline is dropped (`echo pw | secret-tool store ...` stores one).
 
 #### Datasource Commands
 
@@ -295,7 +300,7 @@ dropped), so leading or trailing spaces are kept.
   `.abcql.lua` or the user config (created from the template if missing), datasources are
   reloaded, and you can attach it to the current SQL buffer right away. The password is read
   separately with `inputsecret()`: not echoed and not recorded in the input history (which ShaDa
-  saves to disk). It goes to the keyring when `secret-tool` is installed and you choose so (stored
+  saves to disk). It goes to the keyring when one is available and you choose so (stored
   under `service abcql / account <name>-db-password` and referenced with a `secret = { ... }`
   block), or percent-encoded into the DSN in the file. A DSN typed with an inline password is
   removed from the input history, and can still be moved to the keyring
@@ -405,6 +410,24 @@ value; `engine` picks identifier and string quoting for `insert`/`update`; `key_
 ```sh
 echo '{"format":"insert","headers":["id","name"],"rows":[["1","Ann"]],"engine":"mysql","table":"users"}' \
   | bin/abcql-backend export
+```
+
+`abcql-backend secret` reads and writes the keyring (the freedesktop Secret Service over D-Bus, see
+[Linux Keyring Secrets](#linux-keyring-secrets)); items are identified by the attributes `service`
+and `account`, like `secret-tool`'s:
+
+| Request | Answer |
+|---|---|
+| `{"op": "available"}` | `{"available", "provider", "reason"}` (`reason` says why not) |
+| `{"op": "lookup", "service", "account"}` | `{"secret"}`, without one trailing newline |
+| `{"op": "store", "service", "account", "secret", "label"}` | `{"ok": true}`; replaces an item with the same attributes, `label` defaults to `abcql <account>` |
+
+Every op takes an optional `provider` (`secret-tool` or `secret-service`) and `timeout_ms`
+(default 20000, unlock prompt included). The secret to store is read from stdin with the request,
+never from the command line:
+
+```sh
+echo '{"op":"lookup","service":"abcql","account":"prod-db-password"}' | bin/abcql-backend secret
 ```
 
 `abcql-backend lsp` is the SQL language server (LSP over stdio, see
@@ -654,7 +677,7 @@ It validates:
 - The `abcql-backend` binary is present, runnable, and built from the same version as the plugin
 - Optional tree-sitter `sql` parser (used for statement boundaries when present)
 - Datasource config structure
-- Linux keyring secret configuration and lookup (`secret-tool`) when `secret` refs are configured
+- Keyring availability (Secret Service), secret configuration and lookup when `secret` refs are configured
 
 ### SQL Language Features (built-in LSP)
 

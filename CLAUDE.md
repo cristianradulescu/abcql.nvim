@@ -265,20 +265,33 @@ both re-trust the file for `vim.secure.read`. Config files and history entries a
 `abcql.fs.write_private` (temp file in the same directory, `0600`, fsync, rename; a symlink's target
 is replaced), the history directory is made `0700` by `abcql.fs.ensure_private_dir`. The prompt
 flows live in `abcql.config.editor` (`add`/`update`), including the keyring step that calls
-`abcql.secret.store` (secret-tool, password over stdin) and writes a `secret` reference plus a
+`abcql.secret.store` (the backend's `secret` command, password in the stdin request) and writes a `secret` reference plus a
 password-less DSN instead of the credential. Passwords are read with `Editor.read_secret`
 (`inputsecret()`, not in the input history; specs replace it), never `vim.ui.input`; a DSN typed
 with an inline password is removed from the input history (`Editor.forget_input`). Only datasources
 with a `source_path` (local/user file) are updatable; `setup()` datasources are not.
 
 Passwords can also be deferred to a keyring lookup
-(`secret = { service, account }` in a datasource, currently Linux `secret-tool` only via
-`abcql.secret` → `abcql.secret.linux`) instead of embedding them in the DSN. Registration does not
+(`secret = { service, account }` in a datasource; `provider` "secret-tool", the default, or
+"secret-service", both the same) instead of embedding them in the DSN. Registration does not
 look it up: the registry hands `secret` to the adapter, and `Adapter:resolve_password` (called by
 `build_backend_request`) runs `abcql.secret.lookup` on first use, keeps the password on the adapter
 for the session (a reload builds fresh adapters, so it is looked up again) and does not cache a
-failure. `secret-tool` calls have a `TIMEOUT_MS` (20 s) and the looked-up value only loses one
-trailing newline. The SQLite adapter's `resolve_password` returns nil.
+failure. `abcql.secret` (`validate`, `available`/`is_available`, `lookup`, `store`) is a thin
+`Backend.call_sync("secret", ...)` wrapper with `timeout_ms = TIMEOUT_MS` (20 s, enforced by the
+backend; the process timeout is derived from it). The one-shot `secret` command
+(`backend/secret.go`, ops `available`/`lookup`/`store`) uses `backend/internal/keyring`, a pure-Go
+freedesktop Secret Service client over D-Bus (`godbus/dbus/v5`, private session-bus connection,
+never autolaunched): items are matched by exactly the attributes `service` and `account` like
+`secret-tool`, stored in the `default` alias collection (created if missing) with replace and
+label `abcql <account>`, over a `dh-ietf1024-sha256-aes128-cbc-pkcs7` session (shared secret
+zero-padded to 128 bytes, HKDF-SHA256 → AES-128-CBC; `plain` only on `NotSupported`). Locked items
+or collections go through `Unlock` and its prompt's `Completed` signal; a prompt still open at the
+deadline is dismissed, and the error reads `keyring <op> timed out after 20s (...)`. A lookup drops
+one trailing newline (old entries made with `echo pw | secret-tool store` keep working); empty is
+an error. Its tests run a fake service on a private `dbus-daemon` (skipped without one);
+`ABCQL_TEST_KEYRING=1` runs `TestLiveKeyring` against the session keyring. The SQLite adapter's
+`resolve_password` returns nil.
 
 ### Language server (`abcql-backend lsp`)
 

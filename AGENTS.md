@@ -71,6 +71,7 @@ tree/completion/results UI. `make test` doesn't start it. See `docker/README.md`
 - `lua/abcql/init.lua` — plugin entry point
 - `lua/abcql/db/adapter/` — adapter pattern; `mysql.lua` and `sqlite.lua` hold no SQL: `ENGINE` and request building (all quoting is in Go, `internal/dialect`). Schema introspection goes through `Adapter:schema(op, target, cb)` → `abcql-backend schema` (Go `backend/internal/dialect`). Adding a DB = a Go connection opener + `dialect` implementation, and a Lua adapter file here (see CLAUDE.md)
 - `lua/abcql/db/analysis.lua` — `abcql-backend analyze` (Go `backend/internal/sqltext`): statement splitting, classification, dangerous lint, implicit commit, auto-LIMIT and table names for the query path; `lua/abcql/db/query.lua` keeps the policy (readonly, prompts). `lua/abcql/db/statements.lua` keeps only tree-sitter splitting. Lua specs stub the backend with `tests/helpers/fake_analyze.lua`.
+- `lua/abcql/secret/init.lua` — keyring lookup/store for `secret = { service, account }` datasources through `abcql-backend secret` (Go `backend/internal/keyring`: Secret Service over D-Bus, no `secret-tool`)
 - `lua/abcql/config.lua` — metatable proxy; do not hold a reference to the internal table directly
 - `lua/abcql/db/init.lua` — buffer-to-datasource registry keyed by `bufnr`; LSP server starts when a datasource activates
 - `lua/abcql/lsp/init.lua` — client side of the SQL language server `abcql-backend lsp` (Go `backend/internal/lsp`, context parsing in `backend/internal/sqlcontext`): one process per datasource, credentials handed over in a private file named by `ABCQL_CONNECTION_FILE` (never in LSP messages), `abcql.run`/`abcql.browse` code-action commands, `LSP.request` for the custom `abcql/*` methods (schema refresh/status, foreign-key follow)
@@ -82,10 +83,10 @@ tree/completion/results UI. `make test` doesn't start it. See `docker/README.md`
 | Binary | Purpose |
 |---|---|
 | `abcql-backend` | Query execution — built in-repo via `make build`, not installed externally (see `backend/`) |
-| `secret-tool` | Linux keyring (optional) |
 
-No `mysql`/`sqlite3` CLI or `proxychains4` dependency — the Go backend uses native drivers and
-dials SOCKS5 proxies itself (`golang.org/x/net/proxy`).
+No `mysql`/`sqlite3` CLI, `proxychains4`, `jq` or `secret-tool` dependency — the Go backend uses
+native drivers, dials SOCKS5 proxies itself (`golang.org/x/net/proxy`) and talks to the Linux
+keyring (Secret Service) over D-Bus (`github.com/godbus/dbus/v5`, `backend/internal/keyring`).
 
 `${VAR_NAME}` env var expansion is supported in DSN strings.
 

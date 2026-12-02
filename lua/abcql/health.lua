@@ -2,11 +2,6 @@ local M = {}
 
 local health = vim.health
 
-local function is_linux()
-  local uname = vim.uv.os_uname()
-  return uname and uname.sysname == "Linux"
-end
-
 --- Checks that abcql-backend runs and was built from the same release as the Lua side (both are
 --- versioned by lua/abcql/version.lua; `make build` stamps it into the binary).
 function M.check_backend_binary()
@@ -102,21 +97,11 @@ local function validate_secret_ref(name, secret)
     return false
   end
 
-  local provider = secret.provider or "secret-tool"
-  if provider ~= "secret-tool" then
-    health.error(string.format("%s: unsupported secret provider '%s'", name, tostring(provider)), {
-      "Linux support currently uses provider = 'secret-tool'.",
+  local err = require("abcql.secret").validate(secret)
+  if err then
+    health.error(string.format("%s: %s", name, err), {
+      'provider is optional: "secret-tool" (the default) and "secret-service" both mean the Secret Service.',
     })
-    return false
-  end
-
-  if type(secret.service) ~= "string" or secret.service == "" then
-    health.error(string.format("%s: secret.service is required", name))
-    return false
-  end
-
-  if type(secret.account) ~= "string" or secret.account == "" then
-    health.error(string.format("%s: secret.account is required", name))
     return false
   end
 
@@ -158,41 +143,29 @@ local function check_datasource_configs(datasources)
 end
 
 local function check_secret_datasources(secret_backed)
-  health.start("Linux keyring secrets")
+  health.start("Keyring secrets")
 
   if #secret_backed == 0 then
     health.info("No keyring-backed datasources configured")
     return
   end
 
-  if not is_linux() then
-    health.error("Keyring-backed datasource secrets currently support Linux only")
-    return
-  end
-
-  local ok_linux, linux_secret = pcall(require, "abcql.secret.linux")
-  if not ok_linux then
-    health.error("Failed to load Linux secret backend", { tostring(linux_secret) })
-    return
-  end
-
-  if not linux_secret.is_available() then
-    health.error("secret-tool is not available", {
-      "Install libsecret-tools to use keyring-backed datasource secrets.",
-      "Debian/Ubuntu: apt install libsecret-tools",
-      "Fedora: dnf install libsecret",
-      "Arch: pacman -S libsecret",
-    })
-    return
-  end
-
-  health.ok("secret-tool is available")
-
   local ok_secret, secret = pcall(require, "abcql.secret")
   if not ok_secret then
     health.error("Failed to load secret resolution module", { tostring(secret) })
     return
   end
+
+  local available, provider, reason = secret.available()
+  if not available then
+    health.error("No keyring available" .. (reason and (": " .. reason) or ""), {
+      "Keyring-backed datasource secrets need a Secret Service on the D-Bus session bus",
+      "(GNOME Keyring, KDE Wallet, KeePassXC with Secret Service integration, ...).",
+    })
+    return
+  end
+
+  health.ok(string.format("Keyring available (%s)", provider or "secret-service"))
 
   for _, item in ipairs(secret_backed) do
     if validate_secret_ref(item.name, item.ref) then
@@ -202,8 +175,8 @@ local function check_secret_datasources(secret_backed)
       else
         health.warn(string.format("%s: keyring secret lookup failed", item.name), {
           tostring(err),
-          string.format(
-            "Store it with: secret-tool store --label='abcql %s password' service %s account %s",
+          "Store it with :AbcqlDatasourceUpdate, or with: " .. string.format(
+            "secret-tool store --label='abcql %s password' service %s account %s",
             item.name,
             item.ref.service,
             item.ref.account

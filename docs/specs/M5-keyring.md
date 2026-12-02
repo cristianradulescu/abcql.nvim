@@ -114,3 +114,48 @@ files keep working unchanged.
 
 - `secret-tool` is no longer needed. CHANGELOG *Changed*.
 - The macOS Keychain provider, if done. CHANGELOG *Added*.
+
+## Implementation notes
+
+- **Steps 1 to 4 and 6 are done; step 5 (macOS Keychain) is deferred.** It can't be tested on the
+  Linux machine this was built on, and `security -i` quoting needs a real Mac to get right.
+  `provider = "keychain"` is still refused ("unsupported secret provider").
+- **Client.** `backend/internal/keyring` uses `github.com/godbus/dbus/v5` (pure Go). It opens a
+  private session-bus connection with `SessionBusPrivateNoAutoStartup`, so it never launches a bus
+  (`dbus-launch`) when none is running. `available` is true when `org.freedesktop.secrets` has an
+  owner or is activatable.
+- **DH session.** The shared secret is left-padded with zeros to the 128 bytes of the prime before
+  HKDF, as libsecret's `egg_dh_gen_secret` does. `TestLiveKeyring` checks this against the real
+  service: it opens sessions until one has a shared secret with a leading zero byte and reads
+  through that session.
+- **Trailing newline: deviation from the spec.** The spec said to return the secret byte for byte,
+  on the premise that the old trimming only removed a newline `secret-tool` printed. But
+  `secret-tool lookup` appends a newline only when stdout is a terminal, so under `vim.system`
+  the old code removed a newline that was *stored*, which is what `echo pw | secret-tool store`
+  leaves (both checked with `secret-tool`, see below). To keep such entries working (the milestone's goal), `lookup` still drops one trailing
+  newline. This happens in `backend/secret.go`; `keyring.Client.Lookup` itself is exact.
+- **Timeout.** The backend enforces `timeout_ms` (default 20 s) over the whole operation,
+  connecting included. A prompt still open at the deadline is dismissed (`Prompt.Dismiss`), and the
+  error reads `keyring lookup timed out after 20s (is the keyring locked, or its unlock prompt
+  unanswered?)`: "secret-tool" became "keyring". Lua's process timeout is derived from
+  `timeout_ms` (+5 s), so the backend reports first.
+- **Store.** Without a `default` alias, the collection is created as libsecret does
+  (`CreateCollection` with label "Default keyring" and alias `default`, through its prompt).
+  GNOME Keyring adds `xdg:schema = org.freedesktop.Secret.Generic` to items stored without one,
+  for libsecret's and ours alike; lookups match on `service` and `account` only.
+- **Tests.** `internal/keyring` tests a fake Secret Service exported on a private `dbus-daemon`
+  (skipped when `dbus-daemon` isn't installed): attribute matching (including an item with an
+  extra `xdg:schema`), replace on store, the locked flow (one prompt), a dismissed prompt, the
+  timeout dismissing its prompt, the DH session with the plain fallback, and default collection
+  creation. The DH/HKDF/AES pieces have unit tests (RFC 5869 vector, padding). `backend/secret_test.go`
+  covers validation, timeout wording, the no-bus `available` answer and the newline rule.
+- **Compatibility check (step 4)** on GNOME Keyring with `secret-tool` (libsecret 0.21): an entry
+  stored by `secret-tool store` is found by the backend, one stored by the backend is read by
+  `secret-tool lookup`, and a backend store over a `secret-tool` entry replaces it (one item left).
+  The same check passed with libsecret called through PyGObject. It also confirmed the newline
+  rule: `echo "pw" | secret-tool store` stores `pw\n`, and a piped `secret-tool lookup` adds
+  nothing. The locked-keyring prompt is checked manually.
+- **Lua.** `abcql.secret` gained `validate` and `available` (used by `:checkhealth`, which reports
+  "Keyring available (secret-service)" or the reason, on any OS). The editor's menu labels lost
+  "(secret-tool)". `secret/linux.lua` and its spec are gone; `tests/abcql/secret/init_spec.lua`
+  stubs `Backend.call_sync`.

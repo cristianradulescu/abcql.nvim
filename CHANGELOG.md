@@ -33,6 +33,14 @@ breaking change.
 - Export formatting runs in `abcql-backend export`, and JSON export no longer needs `jq` (the
   `:checkhealth abcql` check for it is gone). JSON output keeps the column order, indented by two
   spaces as before.
+- Keyring-backed datasource passwords (`secret = { service, account }`) are looked up and stored
+  by `abcql-backend secret`, which talks to the Secret Service (GNOME Keyring, KDE Wallet,
+  KeePassXC) over D-Bus: `secret-tool` (`libsecret-tools`) is no longer needed. Existing keyring
+  entries and configs keep working. A locked keyring still shows its unlock prompt; one not
+  answered within 20 seconds is now dismissed, and the timeout reads "keyring lookup timed out".
+  `provider = "secret-service"` is accepted as another name for the default `"secret-tool"`, and
+  `:checkhealth abcql` reports whether a keyring is available instead of looking for
+  `secret-tool`.
 - `:AbcqlSchemaRefresh` keeps the previous schema for completion while it reloads, and starts the
   language server when the buffer has none. A failed or partial schema load is reported once.
 

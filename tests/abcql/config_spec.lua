@@ -222,25 +222,17 @@ describe("Config add_datasource", function()
   end)
 
   it("moves the DSN password into the keyring when asked", function()
-    local original_executable = vim.fn.executable
-    local original_system = vim.system
-    vim.fn.executable = function(name)
-      if name == "secret-tool" then
-        return 1
-      end
-      return original_executable(name)
-    end
-    -- Record the `store` call; answer a `lookup` (the reload itself no longer looks secrets up)
+    local Backend = require("abcql.backend")
+    local original_call_sync = Backend.call_sync
+    -- Record the `store` request; the reload itself no longer looks secrets up
     local stored
-    vim.system = function(cmd, opts)
-      if cmd[2] == "store" then
-        stored = { cmd = cmd, stdin = opts and opts.stdin }
+    Backend.call_sync = function(command, request)
+      assert.are.equal("secret", command)
+      if request.op == "store" then
+        stored = request
+        return { ok = true }
       end
-      return {
-        wait = function()
-          return { code = 0, stdout = cmd[2] == "lookup" and "topsecret\n" or "", stderr = "" }
-        end,
-      }
+      return { available = true, provider = "secret-service" }
     end
 
     local answers = { "prod", "mysql://u:topsecret@db:3306/app" }
@@ -259,11 +251,11 @@ describe("Config add_datasource", function()
 
     Config.add_datasource("local")
 
-    vim.fn.executable = original_executable
-    vim.system = original_system
+    Backend.call_sync = original_call_sync
 
-    assert.are.equal("topsecret", stored.stdin)
-    assert.are.same({ "service", "abcql", "account", "prod-db-password" }, vim.list_slice(stored.cmd, 4, 7))
+    assert.are.equal("topsecret", stored.secret)
+    assert.are.equal("abcql", stored.service)
+    assert.are.equal("prod-db-password", stored.account)
     local content = assert(io.open(dir .. "/.abcql.lua")):read("*a")
     assert.is_nil(content:find("topsecret", 1, true))
     local config = dofile(dir .. "/.abcql.lua")
@@ -271,13 +263,13 @@ describe("Config add_datasource", function()
     assert.are.same({ service = "abcql", account = "prod-db-password" }, config.datasources.prod.secret)
   end)
 
-  it("skips the keyring step when secret-tool is missing", function()
-    local original_executable = vim.fn.executable
-    vim.fn.executable = function(name)
-      if name == "secret-tool" then
-        return 0
-      end
-      return original_executable(name)
+  it("skips the keyring step when no keyring is available", function()
+    local Backend = require("abcql.backend")
+    local original_call_sync = Backend.call_sync
+    Backend.call_sync = function(command, request)
+      assert.are.equal("secret", command)
+      assert.are.equal("available", request.op)
+      return { available = false, provider = "secret-service", reason = "no Secret Service on the session bus" }
     end
     local prompts = {}
     local answers = { "dev", "mysql://u:p@localhost:3306/app" }
@@ -290,7 +282,7 @@ describe("Config add_datasource", function()
     end
 
     Config.add_datasource("local")
-    vim.fn.executable = original_executable
+    Backend.call_sync = original_call_sync
 
     for _, prompt in ipairs(prompts) do
       assert.is_nil(prompt:match("^Password"))

@@ -169,7 +169,7 @@ end
 
 --- Labels of the add flow's password step
 local PASSWORD_NONE = "No password"
-local PASSWORD_KEYRING = "Enter it, stored in the keyring (secret-tool)"
+local PASSWORD_KEYRING = "Enter it, stored in the keyring"
 local PASSWORD_FILE = "Enter it, saved in the DSN in the config file"
 
 --- Ask for the password and where it should live (keyring or DSN). Calls back
@@ -191,7 +191,7 @@ local function ask_password_storage(name, entry, callback)
       callback()
       return
     end
-    local keep, move = "Keep it in the DSN", "Move it to the keyring (secret-tool)"
+    local keep, move = "Keep it in the DSN", "Move it to the keyring"
     choose("Password for '" .. name .. "':", { keep, move }, function(choice)
       if choice == keep then
         callback()

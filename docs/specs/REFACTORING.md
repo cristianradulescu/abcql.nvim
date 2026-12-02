@@ -88,5 +88,5 @@ together (see its spec).
 - [x] M2 Schema introspection and dialects
 - [x] M3 Language server in Go
 - [x] M4 Export formatting (typed NULLs deferred)
-- [ ] M5 Keyring access
+- [x] M5 Keyring access (macOS Keychain deferred)
 - [ ] M6 History storage (optional)

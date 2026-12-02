@@ -23,7 +23,7 @@ local M = {}
 --- @field source_path? string Path to the config file (nil for "config" source)
 
 --- @class abcql.SecretRef
---- @field provider? string Secret backend provider. Defaults to "secret-tool" on Linux.
+--- @field provider? "secret-tool"|"secret-service" Both mean the Secret Service (default "secret-tool")
 --- @field service string Secret service namespace (e.g. "abcql")
 --- @field account string Secret account/key identifier
 
@@ -49,7 +49,7 @@ M.CONFIG_TEMPLATE = [[
 --   dev = "${DATABASE_URL}",
 --   staging = "mysql://user:${DB_PASSWORD}@staging:3306/mydb",
 --
--- Linux keyring support (GNOME Keyring / Secret Service via secret-tool):
+-- Linux keyring support (Secret Service: GNOME Keyring, KDE Wallet, KeePassXC):
 --   prod = {
 --     dsn = "mysql://user@db-internal:3306/database",
 --     secret = {

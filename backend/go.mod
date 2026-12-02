@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/go-sql-driver/mysql v1.10.1
+	github.com/godbus/dbus/v5 v5.2.2
 	golang.org/x/net v0.59.0
 	modernc.org/sqlite v1.59.0
 )

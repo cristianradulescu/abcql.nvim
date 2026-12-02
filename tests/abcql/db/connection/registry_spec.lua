@@ -231,7 +231,7 @@ describe("ConnectionRegistry", function()
 
     it("surfaces a failed lookup through Query.execute_async without starting the backend", function()
       secret_module.lookup = function()
-        return nil, "secret-tool lookup timed out after 20s"
+        return nil, "keyring lookup timed out after 20s"
       end
       registry:register_adapter("mysql", RealAdapter)
       local ds = assert(registry:register_datasource("prod", "mysql://user@localhost:3306/db", nil, ref))
