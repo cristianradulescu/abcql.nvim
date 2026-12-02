@@ -36,7 +36,9 @@ that server reachable (and the backend built) to pass.
 
 `make test-db-up` starts that server: a `compose.yml` stack (see `docker/README.md`) that loads
 datacharmer/test_db's `employees` database — also a richer schema for manually testing the
-tree/completion/results UI. `make test` doesn't start it; bring it up first.
+tree/completion/results UI. `make test` doesn't start it; bring it up first. `examples/.abcql.lua`
+(a datasource pointing at that container) and the `examples/*.sql` files are ready for manual
+testing — see "Trying it Out" in `README.md`.
 
 To run a single spec file directly (keep the `minimal_init` option: without it plenary's child
 Neovim loads the user's real config, including any language servers enabled there, and the
@@ -55,8 +57,20 @@ UI regressions such as a panel that can't be re-shown are caught without a datab
 The Go backend is a separate module and doesn't follow this mirroring: its tests are plain
 `backend/*_test.go` files run via `go test ./...` (`make test-backend`).
 
-Style: 2-space indent, double quotes, always-parenthesized calls (see `.stylua.toml`); `luacheck`
-ignores unused-arg warnings (rule 212) and ships a relaxed `busted` global set for `tests/`.
+Style: 2-space indent, double quotes, always-parenthesized calls, `column_width = 120`,
+`collapse_simple_statement = "Never"`, requires left unsorted (`.stylua.toml`; `lua/` and `tests/`
+only, not `backend/`). `luacheck` (`.luacheckrc`): `std = "luajit"`, `vim` a read global,
+`max_line_length = 999`, unused-arg warnings (rule 212) ignored, and a relaxed `busted` global set
+for `tests/`. Go code is plain `gofmt` + `go vet` (`make lint-backend`), no other style config.
+
+Test conventions: Lua specs reset the module cache between tests (`package.loaded["abcql.config"] =
+nil`), replace `vim.notify` with a no-op in `before_each` and restore it in `after_each`, and use no
+snapshot tests or fixture files. DB-facing modules (`abcql.backend`, the adapters) are tested by
+stubbing `vim.system`, never by running the real binary; specs that go through `abcql.db.analysis`
+use `tests/helpers/fake_analyze.lua` in place of `Backend.call_sync` (see its header). Go tests use
+no mocking library.
+
+There is no CI (no `.github/` workflows): verify by hand with `make check && make test`.
 
 ## Versioning and releases
 
@@ -84,6 +98,10 @@ Releasing `X.Y.Z` (the version changes only here):
    and push the commit and the tag.
 
 ## Architecture
+
+Entry points: `lua/abcql/init.lua` (`setup()`), `plugin/abcql.lua` (registers every `:AbcqlXxx`
+command at startup, guarded by `vim.g.loaded_abcql`) and `ftplugin/sql.lua` (runs for every `sql`
+buffer: highlights, initial winbar).
 
 ### Go backend does the querying — no shelled-out DB CLI
 
@@ -259,7 +277,8 @@ config file (and `setup()`) may name a `default` datasource, same precedence. `s
 `ui` (panel sizes, icons, cell width) and `query` (confirm policy, `max_rows`, `auto_limit`,
 `auto_attach`, `treesitter`, `lint_dangerous`, `session`, `history_rows`) sections; modules read them via
 `require("abcql.config").ui/.query` with local fallbacks so they still work when config was never
-set up (tests). `history_rows = false` (datasource > `query.history_rows`, default true;
+set up (tests). `abcql.config` is a metatable proxy (`__index` into its internal table): read
+fields through the module, never keep a reference to the table behind it. `history_rows = false` (datasource > `query.history_rows`, default true;
 `History.rows_enabled`) makes `History.save` store the result with `rows = {}` and
 `rows_omitted = true` (query, headers, counts and errors kept; the live result is not modified).
 `:AbcqlDatasourceAdd` / `:AbcqlDatasourceUpdate` edit config files textually:
