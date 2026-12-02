@@ -385,6 +385,29 @@ describe("Tree.render", function()
     assert.are.equal("", lines[4])
   end)
 
+  it("counts what a node has loaded, a table its columns", function()
+    require("abcql.config").setup({ ui = { icons = false } })
+    local root = Tree.build_from_registry(registry({ "dev" }))
+    local ds = root.children[1]
+    local column = { type = "column", name = "id", level = 3, metadata = { column_type = "int" } }
+    local indexes = { type = "indexes_folder", name = "Indexes", level = 3, children = {}, metadata = {} }
+    local orders = { type = "table", name = "orders", level = 2, children = { column, indexes }, metadata = {} }
+    local unloaded = { type = "table", name = "users", level = 2, metadata = {} }
+    local shop = { type = "database", name = "shop", level = 1, children = { orders, unloaded }, metadata = {} }
+    ds.expanded, shop.expanded, orders.expanded = true, true, true
+    ds.children = { shop }
+    local lines = Tree.render(root)
+    assert.are.same({
+      "v @ dev (1)",
+      "  v # shop (2)",
+      "    v = orders (1)",
+      "      - id (int)",
+      "      > * Indexes (0)",
+      "    > = users",
+      "",
+    }, lines)
+  end)
+
   it("says so when no datasource is configured", function()
     local root = Tree.build_from_registry(registry({}))
     local lines = Tree.render(root)

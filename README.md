@@ -664,6 +664,9 @@ on it again meanwhile does nothing.
 shows changes made since the node was expanded. It works on a table and on anything under it (its
 keys, indexes and their folders); on a column it describes the column.
 
+Once a node's children are loaded, its line shows how many there are (a table counts its columns):
+`shop (6)`, `Indexes (2)`. Counting never queries the database.
+
 A datasource's line carries the same marks as the editor's winbar: its `highlight` color and
 `[readonly]`. Views get their own icon (`~` with ASCII icons), so they stand apart from tables. Set
 `ui = { icons = false }` if you do not use a Nerd Font.

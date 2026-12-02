@@ -135,6 +135,26 @@ local function get_indent(level)
   return string.rep("  ", level)
 end
 
+--- How many children a node has loaded (a table counts its columns, not its folders); nil
+--- until they are loaded, so counting never fetches anything
+--- @param node TreeNode
+--- @return number|nil
+local function loaded_count(node)
+  if not node.children or not Tree.is_expandable(node) then
+    return nil
+  end
+  if node.type ~= "table" then
+    return #node.children
+  end
+  local columns = 0
+  for _, child in ipairs(node.children) do
+    if child.type == "column" then
+      columns = columns + 1
+    end
+  end
+  return columns
+end
+
 --- Format a tree node into a display line with icon and indentation
 --- @param node TreeNode Node to format
 --- @param active_datasource string|nil Name of the datasource attached to the editor buffer
@@ -205,6 +225,12 @@ local function format_node_line(node, active_datasource)
   if type_suffix then
     table.insert(highlights, { group = "AbcqlTreeType", col_start = #line, col_end = #line + #type_suffix })
     line = line .. type_suffix
+  end
+  local count = loaded_count(node)
+  if count then
+    local suffix = " (" .. count .. ")"
+    table.insert(highlights, { group = "AbcqlTreeType", col_start = #line, col_end = #line + #suffix })
+    line = line .. suffix
   end
   if node.loading then
     local loading = " loading..."

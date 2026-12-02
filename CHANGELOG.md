@@ -25,6 +25,8 @@ breaking change.
   without tables) shows `(none)` instead of nothing.
 - The datasource tree shows a datasource's `[readonly]` mark and colors its name with its
   `highlight` group, like the editor's winbar.
+- Datasource tree nodes show how many children they have loaded, e.g. `shop (6)` or `Indexes (2)`
+  (a table counts its columns).
 
 ### Changed
 
