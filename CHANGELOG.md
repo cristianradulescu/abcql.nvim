@@ -9,6 +9,17 @@ breaking change.
 
 ## [Unreleased]
 
+### Changed
+
+- Query history keeps every row of a result instead of the first 1,000. An entry's rows are stored
+  in a file of their own (`query_history/rows/<id>.json`), so listing history doesn't read them.
+  Set `history_rows = false` to keep rows out of history. Going back to an older release after
+  saving history with this one isn't supported: clear the history first (`:AbcqlHistoryClear`).
+- `:AbcqlHistoryPick` shows the whole query, where and when it ran, and its outcome or error in the
+  picker's preview, with pickers that support `vim.ui.select` previews (`preview_item`, Neovim
+  0.12.2+, e.g. fzf-lua). The list line still starts with the query; it now squeezes runs of
+  whitespace.
+
 ## [2.0.0] - 2026-12-02
 
 Most of the plugin's logic (SQL analysis, schema introspection, the language server, export

@@ -511,8 +511,19 @@ fsyncs it on libuv's thread pool: until the write lands the entry sits in `Stora
 map, which `read_entry`/`list_entries` serve, so it is readable at once; pruning runs after the
 write, a failed write is notified and drops the entry, `clear_all` and VimLeavePre wait for pending
 writes (`Storage.flush`, `History.flush` in specs before reading files or deleting the directory).
-A crash in the few ms between save and write loses that entry (accepted for history). `:AbcqlHistoryPick` is a
-`vim.ui.select` picker (`History.pick`) that can re-run, insert, or show an entry.
+A crash in the few ms between save and write loses that entry (accepted for history). Every row is
+kept (no cap); an entry with result rows is `<id>.json` (the result without `rows`, marked
+`rows_file = true`) plus `rows/<id>.json` (the rows, written first, decoded with
+`vim.json.decode`); an error or a `rows_omitted` result is `<id>.json` alone.
+`read_entry(id, { rows = false })` skips the rows file, `delete_entry`/`prune` remove it with its
+entry, and `clear_all` deletes the whole `rows/` directory. Older releases' history files aren't
+special-cased: an entry file without `rows_file` is read as it is, inline rows included.
+`:AbcqlHistoryPick` is a `vim.ui.select` picker (`History.pick`) that can re-run, insert, or show an
+entry. It lists `History.get_recent` summaries (read without rows) and passes `preview_item`
+(Neovim 0.12.2's interface, used by fzf-lua; the default `vim.ui.select` ignores it): one scratch
+buffer per entry (`History.preview_lines`: metadata as SQL comments, then the query), its
+`filetype=sql` set with `noautocmd` so no FileType autocmd (abcql's attach, language servers)
+fires, deleted after the choice.
 
 ### Export
 

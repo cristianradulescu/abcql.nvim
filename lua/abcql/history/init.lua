@@ -160,15 +160,16 @@ end
 
 --- Load a history entry by position
 ---@param position number Position in history (1 = most recent saved, 2 = second most recent, etc.)
+---@param opts? { rows: boolean? } Passed to Storage.read_entry (`rows = false`: no result rows)
 ---@return table|nil entry The history entry, or nil if not found
-local function load_at_position(position)
+local function load_at_position(position, opts)
   local index = get_index()
   if position < 1 or position > #index then
     return nil
   end
 
   local id = index[position]
-  local entry, err = Storage.read_entry(id)
+  local entry, err = Storage.read_entry(id, opts)
   if not entry then
     vim.notify("Failed to load history entry: " .. (err or "unknown error"), vim.log.levels.WARN)
     return nil
@@ -259,8 +260,101 @@ function History.get_entry(id)
   return entry
 end
 
+--- What an entry's result amounts to: "1,234 rows", "3 rows affected", "rows not saved", nil for
+--- an error or a result without counts
+---@param result table|nil
+---@return string|nil
+local function outcome_text(result)
+  if type(result) ~= "table" then
+    return nil
+  end
+  local format = require("abcql.ui.format")
+  if result.query_type == "write" then
+    if result.matched_rows and result.matched_rows > 0 then
+      return string.format("%d matched • %d changed", result.matched_rows, result.changed_rows or 0)
+    end
+    local affected = result.affected_rows or 0
+    return string.format("%d %s affected", affected, affected == 1 and "row" or "rows")
+  end
+  if result.row_count == nil then
+    return nil
+  end
+  local text = format.format_row_count(result.row_count)
+  if result.rows_omitted then
+    text = text .. " (rows not saved in history)"
+  elseif result.truncated then
+    text = text .. " (max_rows limit)"
+  end
+  return text
+end
+
+--- The lines of a history entry's preview: where and when it ran and its outcome as SQL comments,
+--- then the whole query, so the text stays SQL.
+---@param entry table A `get_recent` item (or a full entry)
+---@return string[]
+function History.preview_lines(entry)
+  local lines = {}
+  local where = entry.datasource or "(no datasource)"
+  if entry.database and entry.database ~= vim.NIL and entry.database ~= "" then
+    where = where .. " / " .. entry.database
+  end
+  table.insert(lines, "-- " .. where)
+
+  local facts = {}
+  if entry.timestamp then
+    table.insert(facts, os.date("%Y-%m-%d %H:%M:%S", entry.timestamp))
+  end
+  local result = type(entry.result) == "table" and entry.result or nil
+  if entry.error == nil or entry.error == vim.NIL then
+    local outcome = outcome_text(result)
+    if outcome then
+      table.insert(facts, outcome)
+    end
+  end
+  if result and result.duration_ms then
+    table.insert(facts, require("abcql.ui.format").format_duration(result.duration_ms))
+  end
+  if #facts > 0 then
+    table.insert(lines, "-- " .. table.concat(facts, " • "))
+  end
+
+  if entry.error ~= nil and entry.error ~= vim.NIL then
+    local message = vim.split(vim.trim(tostring(entry.error)), "\n")
+    table.insert(lines, "-- ERROR: " .. message[1])
+    for i = 2, #message do
+      table.insert(lines, "--   " .. message[i])
+    end
+  end
+
+  table.insert(lines, "")
+  vim.list_extend(lines, vim.split(vim.trim(entry.query or ""), "\n"))
+  return lines
+end
+
+--- A scratch buffer holding an entry's preview, highlighted as SQL. 'filetype' is set without
+--- firing FileType, so neither abcql (datasource, language server) nor other SQL tooling attaches
+--- to it; pickers read the filetype (fzf-lua's native previewer hands it to bat).
+---@param entry table
+---@return integer buf
+local function preview_buffer(entry)
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "hide"
+  vim.bo[buf].swapfile = false
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, History.preview_lines(entry))
+  vim.bo[buf].modifiable = false
+  vim.api.nvim_buf_call(buf, function()
+    vim.cmd("noautocmd setlocal filetype=sql")
+  end)
+  if not pcall(vim.treesitter.start, buf, "sql") then
+    vim.bo[buf].syntax = "sql"
+  end
+  return buf
+end
+
 --- Open a picker (vim.ui.select) over recent history entries and act on the choice:
---- re-run, insert into the editor, or show the stored result.
+--- re-run, insert into the editor, or show the stored result. Each entry is one line (status,
+--- time, datasource, the start of the query); pickers that support `preview_item` (Neovim 0.12.2+,
+--- e.g. fzf-lua) show the whole query and its outcome. Entries are listed without their rows.
 ---@param opts? { limit: number?, bufnr: number? }
 function History.pick(opts)
   opts = opts or {}
@@ -270,8 +364,20 @@ function History.pick(opts)
     return
   end
 
+  -- one preview buffer per entry for this pick, deleted once it ends
+  local previews = {}
+  local function drop_previews()
+    for _, buf in pairs(previews) do
+      if vim.api.nvim_buf_is_valid(buf) then
+        pcall(vim.api.nvim_buf_delete, buf, { force = true })
+      end
+    end
+    previews = {}
+  end
+
   vim.ui.select(entries, {
     prompt = "Query history:",
+    kind = "abcql.history",
     format_item = function(entry)
       return string.format(
         "%s %s  %-12s  %s",
@@ -281,7 +387,20 @@ function History.pick(opts)
         entry.query_preview
       )
     end,
+    preview_item = function(entry)
+      if not entry then
+        return {}
+      end
+      local buf = previews[entry.id]
+      if not buf or not vim.api.nvim_buf_is_valid(buf) then
+        buf = preview_buffer(entry)
+        previews[entry.id] = buf
+      end
+      return { buf = buf, pos = { 1, 0 } }
+    end,
   }, function(choice)
+    -- the picker's windows are closed by now; scheduled in case one still shows a preview buffer
+    vim.schedule(drop_previews)
     if not choice then
       return
     end
@@ -350,27 +469,34 @@ function History.insert_into_editor(entry, bufnr)
   end
 end
 
---- Get a preview of recent history entries (for potential picker UI)
+--- Summaries of recent history entries (for the picker), read without their result rows
 ---@param limit number|nil Maximum number of entries to return (default 20)
----@return table[] entries Array of {id, timestamp, query_preview, datasource}
+---@return table[] entries Array of {id, timestamp, query, query_preview, datasource, database,
+---  success, error, result} where `result` has no `rows`
 function History.get_recent(limit)
   limit = limit or 20
   local index = get_index()
   local entries = {}
 
   for i = 1, math.min(limit, #index) do
-    local entry = load_at_position(i)
+    local entry = load_at_position(i, { rows = false })
     if entry then
-      local query_preview = entry.query:gsub("\n", " "):sub(1, 50)
-      if #entry.query > 50 then
-        query_preview = query_preview .. "..."
+      local query = entry.query or ""
+      local query_preview = vim.trim((query:gsub("%s+", " ")))
+      if #query_preview > 50 then
+        query_preview = query_preview:sub(1, 50) .. "..."
       end
+      local err = entry.error ~= vim.NIL and entry.error or nil
       table.insert(entries, {
         id = entry.id,
         timestamp = entry.timestamp,
+        query = query,
         query_preview = query_preview,
         datasource = entry.datasource,
-        success = entry.error == nil,
+        database = entry.database ~= vim.NIL and entry.database or nil,
+        success = err == nil,
+        error = err,
+        result = type(entry.result) == "table" and entry.result or nil,
       })
     end
   end

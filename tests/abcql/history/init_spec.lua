@@ -558,4 +558,105 @@ describe("History picker helpers", function()
     assert.are.equal(2, #prompts)
     assert.are.equal("Query history:", prompts[1])
   end)
+
+  it("get_recent lists entries without reading their rows", function()
+    local query = "SELECT emp_no,\n       first_name\nFROM   employees\nLIMIT 50000"
+    local rows = {}
+    for i = 1, 1500 do
+      rows[i] = { tostring(i), "x" }
+    end
+    History.save(query, "dev", "employees", { headers = { "a", "b" }, rows = rows, row_count = 1500 }, nil)
+    History.flush()
+    local id = History.get_recent(1)[1].id
+    os.remove(require("abcql.history.storage").get_rows_path(id))
+
+    local entry = History.get_recent(1)[1]
+    assert.are.equal(query, entry.query)
+    assert.are.equal("SELECT emp_no, first_name FROM employees LIMIT 500...", entry.query_preview)
+    assert.are.equal("employees", entry.database)
+    assert.are.equal(1500, entry.result.row_count)
+    assert.is_nil(entry.result.rows)
+    assert.is_true(entry.success)
+  end)
+
+  describe("preview_lines", function()
+    it("shows where, when and the outcome as SQL comments, then the whole query", function()
+      local lines = History.preview_lines({
+        query = "SELECT *\nFROM employees\nLIMIT 50000",
+        datasource = "dev",
+        database = "employees",
+        timestamp = os.time({ year = 2026, month = 12, day = 2, hour = 14, min = 29, sec = 31 }),
+        result = { row_count = 50000, duration_ms = 312 },
+      })
+      assert.are.same({
+        "-- dev / employees",
+        "-- 2026-12-02 14:29:31 • 50,000 rows • 312ms",
+        "",
+        "SELECT *",
+        "FROM employees",
+        "LIMIT 50000",
+      }, lines)
+    end)
+
+    it("shows the error of a failed entry and the counts of a write", function()
+      local failed =
+        History.preview_lines({ query = "SELECT * FROM nope", datasource = "dev", error = "line 1\nline 2" })
+      assert.are.same({ "-- dev", "-- ERROR: line 1", "--   line 2", "", "SELECT * FROM nope" }, failed)
+
+      local write = History.preview_lines({
+        query = "DELETE FROM t WHERE id = 1",
+        datasource = "dev",
+        result = { query_type = "write", affected_rows = 1 },
+      })
+      assert.are.equal("-- 1 row affected", write[2])
+    end)
+
+    it("says when the rows weren't saved or were capped by max_rows", function()
+      local omitted = History.preview_lines({ query = "x", result = { row_count = 25, rows_omitted = true } })
+      assert.are.equal("-- 25 rows (rows not saved in history)", omitted[2])
+      local capped = History.preview_lines({ query = "x", result = { row_count = 1000, truncated = true } })
+      assert.are.equal("-- 1,000 rows (max_rows limit)", capped[2])
+    end)
+  end)
+
+  it("pick hands the picker a SQL preview buffer per entry and deletes them afterwards", function()
+    History.save("SELECT 1", "dev", "db", { headers = { "1" }, rows = { { "1" } }, row_count = 1 }, nil)
+    History.save("SELECT 2\nFROM t", "dev", "db", nil, "no such table: t")
+    local filetype_events = 0
+    local group = vim.api.nvim_create_augroup("AbcqlPreviewSpec", { clear = true })
+    vim.api.nvim_create_autocmd("FileType", {
+      group = group,
+      callback = function()
+        filetype_events = filetype_events + 1
+      end,
+    })
+
+    local seen = {}
+    local original_select = vim.ui.select
+    vim.ui.select = function(items, opts, on_choice)
+      assert.are.equal("abcql.history", opts.kind)
+      for _, item in ipairs(items) do
+        local preview = opts.preview_item(item)
+        table.insert(seen, preview.buf)
+        -- asked again (the cursor came back): the same buffer
+        assert.are.equal(preview.buf, opts.preview_item(item).buf)
+      end
+      local failed = vim.api.nvim_buf_get_lines(seen[1], 0, -1, false)
+      assert.are.equal("-- ERROR: no such table: t", failed[3])
+      assert.are.same({ "SELECT 2", "FROM t" }, vim.list_slice(failed, #failed - 1))
+      assert.are.equal("sql", vim.bo[seen[1]].filetype)
+      on_choice(nil)
+    end
+    History.pick()
+    vim.ui.select = original_select
+    vim.api.nvim_del_augroup_by_id(group)
+
+    assert.are.equal(2, #seen)
+    assert.are.equal(0, filetype_events)
+    vim.wait(100, function()
+      return not vim.api.nvim_buf_is_valid(seen[1]) and not vim.api.nvim_buf_is_valid(seen[2])
+    end)
+    assert.is_false(vim.api.nvim_buf_is_valid(seen[1]))
+    assert.is_false(vim.api.nvim_buf_is_valid(seen[2]))
+  end)
 end)

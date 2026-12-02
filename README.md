@@ -658,12 +658,16 @@ Set `ui = { icons = false }` if you do not use a Nerd Font.
 ### Query History
 
 Every execution (success, error or cancellation) is stored under `stdpath("data")/abcql/query_history`
-(last 100 entries, up to 1000 rows each), as plaintext JSON in a `0700` directory with `0600` files.
-Result rows can hold production data: set `history_rows = false` on a datasource (or
-`query.history_rows = false` for all of them) to save only the SQL and its outcome (row count,
-duration, error) without the rows; such an entry shows "Rows not saved in history" when replayed.
-`:AbcqlHistoryPick` opens a picker over recent entries; for the
-chosen one you can re-run it on its original datasource, insert it below the cursor, or show the
+(last 100 entries, with every row of their result), as plaintext JSON in a `0700` directory with
+`0600` files. An entry takes about as much disk as its rows as JSON (roughly 4.5 MB for 50,000 rows of
+six short columns). Result rows can hold production data, and large results take space: set
+`history_rows = false` on a datasource (or `query.history_rows = false` for all of them) to save only
+the SQL and its outcome (row count, duration, error) without the rows; such an entry shows "Rows not
+saved in history" when replayed.
+`:AbcqlHistoryPick` opens a picker over recent entries (status, time, datasource and the start of
+the query); with a `vim.ui.select` that supports previews (`preview_item`, Neovim 0.12.2+, e.g.
+fzf-lua) the preview shows the whole query, where and when it ran, and its outcome or error. For the
+chosen entry you can re-run it on its original datasource, insert it below the cursor, or show the
 stored result. `:AbcqlHistoryBack` / `:AbcqlHistoryForward` (or `<C-o>` / `<C-i>` in the results
 panel) step through entries in place, with the query shown above the result. `:AbcqlHistoryClear`
 and `:AbcqlHistoryInfo` are also available.

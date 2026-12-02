@@ -9,7 +9,7 @@ local Status = require("abcql.ui.status")
 ---@class abcql.db.Query
 local Query = {}
 
----@alias QueryResult { headers: string[], rows: table[], row_count: number, query_type: string?, affected_rows: number?, matched_rows: number?, changed_rows: number?, warnings: number?, duration_ms: number?, truncated: boolean?, auto_limit: number?, typed_nulls: boolean? } -- a SQL NULL cell is vim.NIL (abcql.db.nulls)
+---@alias QueryResult { headers: string[], rows: table[], row_count: number, query_type: string?, affected_rows: number?, matched_rows: number?, changed_rows: number?, warnings: number?, duration_ms: number?, truncated: boolean?, auto_limit: number?, typed_nulls: boolean?, rows_omitted: boolean? } -- a SQL NULL cell is vim.NIL (abcql.db.nulls)
 
 --- Currently running query, if any
 --- @type { handle: table|nil, query: string, datasource: Datasource, started: number }|nil

@@ -98,7 +98,7 @@ describe("UI", function()
       UI.open()
       UI.display({ headers = { "id" }, rows = { { "1" } }, row_count = 1, truncated = true })
       local lines = results_lines()
-      assert.is_not_nil(lines[#lines]:find("showing first 1 row", 1, true))
+      assert.is_not_nil(lines[#lines]:find("showing first 1 row (max_rows limit)", 1, true))
     end)
 
     it("says when a history entry was saved without its rows", function()

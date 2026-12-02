@@ -4,6 +4,13 @@ describe("History Storage", function()
   local test_dir
   local original_stdpath
 
+  local function read(path)
+    local f = assert(io.open(path))
+    local content = f:read("*a")
+    f:close()
+    return content
+  end
+
   before_each(function()
     -- Create a temporary test directory
     test_dir = vim.fn.tempname()
@@ -69,6 +76,7 @@ describe("History Storage", function()
         Storage.write_entry({ id = id, query = "SELECT 1", result = { headers = { "1" }, rows = { { "1" } } } })
       )
       assert.are.equal("rw-------", vim.fn.getfperm(Storage.get_entry_path(id)))
+      assert.are.equal("rw-------", vim.fn.getfperm(Storage.get_rows_path(id)))
     end)
   end)
 
@@ -178,6 +186,104 @@ describe("History Storage", function()
     end)
   end)
 
+  describe("rows file", function()
+    local function write_entry(n)
+      local rows = {}
+      for i = 1, n do
+        rows[i] = { tostring(i) }
+      end
+      local entry = {
+        id = Storage.generate_id(),
+        query = "SELECT id FROM t",
+        datasource = "dev",
+        result = { headers = { "id" }, rows = rows, row_count = n, duration_ms = 12, typed_nulls = true },
+      }
+      assert.is_true(Storage.write_entry(entry))
+      return entry
+    end
+
+    it("is not read when the rows are left out", function()
+      local entry = write_entry(3)
+      os.remove(Storage.get_rows_path(entry.id))
+
+      local summary, err = Storage.read_entry(entry.id, { rows = false })
+      assert.is_nil(err)
+      assert.are.equal("SELECT id FROM t", summary.query)
+      assert.are.equal(3, summary.result.row_count)
+      assert.are.equal(12, summary.result.duration_ms)
+      assert.is_nil(summary.result.rows)
+      assert.is_nil(summary.result.rows_file)
+      assert.is_nil(summary.result.rows_omitted)
+
+      local loaded, load_err = Storage.read_entry(entry.id)
+      assert.is_nil(loaded)
+      assert.matches("Failed to open history rows file", load_err)
+    end)
+
+    it("is not written for an entry without rows", function()
+      local entry = {
+        id = Storage.generate_id(),
+        query = "SELECT 1",
+        result = { headers = { "1" }, rows = {}, row_count = 1, rows_omitted = true },
+      }
+      assert.is_true(Storage.write_entry(entry))
+      assert.is_nil(vim.uv.fs_stat(Storage.get_rows_path(entry.id)))
+      local loaded = Storage.read_entry(entry.id)
+      assert.are.same({}, loaded.result.rows)
+      assert.is_true(loaded.result.rows_omitted)
+    end)
+
+    it("isn't listed as an entry", function()
+      local entry = write_entry(1)
+      assert.is_not_nil(vim.uv.fs_stat(Storage.get_rows_path(entry.id)))
+      assert.are.same({ entry.id }, Storage.list_entries())
+    end)
+
+    it("lives in a private subdirectory", function()
+      local entry = write_entry(2)
+      assert.are.equal(Storage.get_history_dir() .. "/rows/" .. entry.id .. ".json", Storage.get_rows_path(entry.id))
+      assert.are.equal("rwx------", vim.fn.getfperm(Storage.get_rows_dir()))
+    end)
+
+    it("is deleted with its entry", function()
+      local entry = write_entry(1)
+      assert.is_true(Storage.delete_entry(entry.id))
+      assert.is_nil(vim.uv.fs_stat(Storage.get_entry_path(entry.id)))
+      assert.is_nil(vim.uv.fs_stat(Storage.get_rows_path(entry.id)))
+    end)
+
+    it("is removed when pruned, and by clear_all also without its entry", function()
+      local old = write_entry(1)
+      local new = write_entry(1)
+      assert.are.equal(1, Storage.prune(1))
+      assert.is_nil(vim.uv.fs_stat(Storage.get_rows_path(old.id)))
+      assert.is_not_nil(vim.uv.fs_stat(Storage.get_rows_path(new.id)))
+
+      -- an entry file lost between the two writes leaves its rows file behind
+      os.remove(Storage.get_entry_path(new.id))
+      assert.are.equal(0, Storage.clear_all())
+      assert.are.same({}, vim.fn.readdir(Storage.get_rows_dir()))
+    end)
+
+    it("is removed when the entry file can't be written", function()
+      local fs = require("abcql.fs")
+      local original = fs.write_private
+      fs.write_private = function(path, content)
+        if path:find("/rows/", 1, true) then
+          return original(path, content)
+        end
+        return false, "disk full"
+      end
+      local ok, err =
+        Storage.write_entry({ id = "20250101_100000_000001", query = "x", result = { rows = { { "1" } } } })
+      fs.write_private = original
+      assert.is_false(ok)
+      assert.are.equal("disk full", err)
+      assert.are.same({ "rows" }, vim.fn.readdir(Storage.get_history_dir()))
+      assert.are.same({}, vim.fn.readdir(Storage.get_rows_dir()))
+    end)
+  end)
+
   describe("write_entry_async", function()
     local function entry_with_rows(n)
       local rows = {}
@@ -213,29 +319,45 @@ describe("History Storage", function()
       assert.are.equal("name/2", Storage.read_entry(entry.id).result.rows[2][2])
     end)
 
-    it("writes a file older releases decode (vim.fn.json_decode) to the same entry", function()
+    it("writes the rows to their own file and the rest to the entry file", function()
       local entry = entry_with_rows(3)
-      entry.result.rows_omitted = nil
       entry.error = vim.NIL
+      local rows = vim.fn.json_decode(vim.fn.json_encode(entry.result.rows))
       local expected = vim.fn.json_decode(vim.fn.json_encode(entry))
+      expected.result.rows = nil
+      expected.result.rows_file = true
       assert.is_true(Storage.write_entry_async(entry))
       assert.is_true(Storage.flush())
 
-      local f = assert(io.open(Storage.get_entry_path(entry.id)))
-      local content = f:read("*a")
-      f:close()
+      -- the saved entry itself is not modified
+      assert.are.equal(3, #entry.result.rows)
+      assert.is_nil(entry.result.rows_file)
+
+      local content = read(Storage.get_entry_path(entry.id))
       assert.are.same(expected, vim.fn.json_decode(content))
       assert.is_nil(content:find("\\/", 1, true))
+      assert.are.same(rows, vim.fn.json_decode(read(Storage.get_rows_path(entry.id))))
+      assert.are.equal("rw-------", vim.fn.getfperm(Storage.get_rows_path(entry.id)))
     end)
 
-    it("truncates to 1000 rows like write_entry", function()
-      local entry = entry_with_rows(1001)
+    it("keeps every row", function()
+      local entry = entry_with_rows(2500)
       assert.is_true(Storage.write_entry_async(entry))
       assert.is_true(Storage.flush())
       local loaded = Storage.read_entry(entry.id)
-      assert.are.equal(1000, #loaded.result.rows)
-      assert.is_true(loaded.result.truncated)
-      assert.are.equal(1001, loaded.result.original_row_count)
+      assert.are.equal(2500, #loaded.result.rows)
+      assert.are.same({ "2500", "name/2500", vim.NIL }, loaded.result.rows[2500])
+      assert.is_nil(loaded.result.truncated)
+      assert.is_nil(loaded.result.rows_file)
+    end)
+
+    it("serves a pending entry without its rows when asked to", function()
+      local entry = entry_with_rows(2)
+      assert.is_true(Storage.write_entry_async(entry))
+      local summary = Storage.read_entry(entry.id, { rows = false })
+      assert.is_nil(summary.result.rows)
+      assert.are.equal(2, summary.result.row_count)
+      assert.are.equal(2, #entry.result.rows)
     end)
 
     it("drops the pending entry when the write fails", function()
