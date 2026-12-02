@@ -182,11 +182,26 @@ local function format_node_line(node, active_datasource)
   local highlights = {}
   local prefix = indent .. icon .. " "
   table.insert(highlights, { group = "AbcqlTreeIcon", col_start = #indent, col_end = #indent + #icon })
-  if node.type == "datasource" and active_datasource == node.name then
-    display_name = display_name .. " (active)"
-    table.insert(highlights, { group = "AbcqlTreeActive", col_start = #prefix, col_end = #prefix + #display_name })
-  end
   local line = prefix .. display_name
+  if node.type == "datasource" then
+    -- Same marks as the editor's winbar: the datasource's own color, and [readonly]
+    local datasource = node.metadata.datasource or {}
+    local active = active_datasource == node.name
+    local name_group = datasource.highlight or (active and "AbcqlTreeActive") or nil
+    if name_group then
+      table.insert(highlights, { group = name_group, col_start = #prefix, col_end = #line })
+    end
+    local marks = {
+      { active, " (active)", "AbcqlTreeActive" },
+      { datasource.readonly, " [readonly]", "AbcqlReadonly" },
+    }
+    for _, mark in ipairs(marks) do
+      if mark[1] then
+        table.insert(highlights, { group = mark[3], col_start = #line, col_end = #line + #mark[2] })
+        line = line .. mark[2]
+      end
+    end
+  end
   if type_suffix then
     table.insert(highlights, { group = "AbcqlTreeType", col_start = #line, col_end = #line + #type_suffix })
     line = line .. type_suffix

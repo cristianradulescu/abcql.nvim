@@ -221,9 +221,9 @@ Table-style datasources accept these optional flags:
 
 | Flag        | Values                          | Effect                                                                 |
 |-------------|---------------------------------|------------------------------------------------------------------------|
-| `readonly`  | `true`                          | Refuses INSERT/UPDATE/DELETE/DDL; shown as `[readonly]` in the winbar  |
+| `readonly`  | `true`                          | Refuses INSERT/UPDATE/DELETE/DDL; shown as `[readonly]` in the winbar and the tree |
 | `confirm`   | `"always"`, `"writes"`, `"never"` | Overrides the global `query.confirm` policy for this datasource       |
-| `highlight` | a highlight group name          | Colors the datasource name in the winbar (e.g. `"DiagnosticError"`)   |
+| `highlight` | a highlight group name          | Colors the datasource name in the winbar and the tree (e.g. `"DiagnosticError"`) |
 | `auto_limit`| a number, or `false`            | Overrides `query.auto_limit` for this datasource (see [Row limits](#row-limits)) |
 | `lint_dangerous` | `true`, `false`            | Overrides the global `query.lint_dangerous` switch for this datasource |
 | `session`   | `"persistent"`, `"oneshot"`    | Overrides `query.session` for this datasource (see [Persistent sessions](#persistent-sessions)) |
@@ -664,7 +664,8 @@ on it again meanwhile does nothing.
 shows changes made since the node was expanded. It works on a table and on anything under it (its
 keys, indexes and their folders); on a column it describes the column.
 
-Views get their own icon (`~` with ASCII icons), so they stand apart from tables. Set
+A datasource's line carries the same marks as the editor's winbar: its `highlight` color and
+`[readonly]`. Views get their own icon (`~` with ASCII icons), so they stand apart from tables. Set
 `ui = { icons = false }` if you do not use a Nerd Font.
 
 ### Query History

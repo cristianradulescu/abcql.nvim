@@ -331,6 +331,33 @@ describe("Tree.render", function()
     assert.are.equal(1, Tree.get_line_of_node(root.children[1]))
   end)
 
+  it("marks a readonly datasource and colors it with its highlight", function()
+    require("abcql.config").setup({ ui = { icons = false } })
+    local root = Tree.build_from_registry(registry({ "dev", "prod" }))
+    root.children[2].metadata.datasource.readonly = true
+    root.children[2].metadata.datasource.highlight = "DiagnosticError"
+    local lines, highlights = Tree.render(root, { active_datasource = "dev" })
+    assert.are.equal("> @ dev (active)", lines[1])
+    assert.are.equal("> @ prod [readonly]", lines[2])
+    local function groups(line)
+      local out = {}
+      for _, hl in ipairs(highlights) do
+        if hl.line == line then
+          table.insert(out, { hl.group, lines[line + 1]:sub(hl.col_start + 1, hl.col_end) })
+        end
+      end
+      return out
+    end
+    assert.are.same(
+      { { "AbcqlTreeIcon", "> @" }, { "AbcqlTreeActive", "dev" }, { "AbcqlTreeActive", " (active)" } },
+      groups(0)
+    )
+    assert.are.same(
+      { { "AbcqlTreeIcon", "> @" }, { "DiagnosticError", "prod" }, { "AbcqlReadonly", " [readonly]" } },
+      groups(1)
+    )
+  end)
+
   it("marks views with their own icon", function()
     require("abcql.config").setup({ ui = { icons = false } })
     local root = Tree.build_from_registry(registry({ "dev" }))

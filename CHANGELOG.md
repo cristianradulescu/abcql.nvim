@@ -23,6 +23,8 @@ breaking change.
   before they arrive no longer starts a second fetch.
 - An expanded datasource tree node with nothing in it (a table without keys or indexes, a database
   without tables) shows `(none)` instead of nothing.
+- The datasource tree shows a datasource's `[readonly]` mark and colors its name with its
+  `highlight` group, like the editor's winbar.
 
 ### Changed
 
