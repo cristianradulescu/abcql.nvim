@@ -936,6 +936,45 @@ local function on_tree_node(fn)
   end
 end
 
+--- Put the tree window's cursor on a node's line (no-op when it isn't rendered)
+--- @param node TreeNode
+local function tree_cursor_to(node)
+  local line = require("abcql.ui.tree").get_line_of_node(node)
+  if line and state.datasource_tree_win and vim.api.nvim_win_is_valid(state.datasource_tree_win) then
+    vim.api.nvim_win_set_cursor(state.datasource_tree_win, { line, 0 })
+  end
+end
+
+--- `l`: expand a collapsed node; on an expanded one, go to its first child
+--- @param node TreeNode
+local function tree_open(node)
+  local Tree = require("abcql.ui.tree")
+  if not Tree.is_expandable(node) then
+    return
+  end
+  if node.expanded then
+    if node.children and node.children[1] then
+      tree_cursor_to(node.children[1])
+    end
+    return
+  end
+  Tree.toggle_node(node, UI.refresh_tree)
+end
+
+--- `h`: collapse an expanded node; on a collapsed one or a leaf, go to its parent
+--- @param node TreeNode
+local function tree_close(node)
+  local Tree = require("abcql.ui.tree")
+  if node.expanded then
+    Tree.toggle_node(node, UI.refresh_tree)
+    return
+  end
+  local parent = Tree.parent_of(node)
+  if parent then
+    tree_cursor_to(parent)
+  end
+end
+
 --- Show the structure of the table (or column) under the cursor in a hover float, like `K` on
 --- a table name in the editor
 local function describe_tree_node()
@@ -990,16 +1029,14 @@ local TREE_KEYMAPS = {
         end),
         "expand/collapse node (children load on first expand)",
       },
+      { { "l" }, on_tree_node(tree_open), "expand node, or go to its first child when expanded" },
+      { { "h" }, on_tree_node(tree_close), "collapse node, or go to its parent when collapsed" },
       {
         { "f" },
         function()
-          local Tree = require("abcql.ui.tree")
-          Tree.filter(function(node)
+          require("abcql.ui.tree").filter(function(node)
             UI.refresh_tree()
-            local line = Tree.get_line_of_node(node)
-            if line and state.datasource_tree_win and vim.api.nvim_win_is_valid(state.datasource_tree_win) then
-              vim.api.nvim_win_set_cursor(state.datasource_tree_win, { line, 0 })
-            end
+            tree_cursor_to(node)
           end)
         end,
         "find a loaded table",

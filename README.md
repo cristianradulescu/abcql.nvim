@@ -647,6 +647,7 @@ names the panel, with a `g? keys` reminder on the right.
 | Key          | Action                                                     |
 |--------------|------------------------------------------------------------|
 | `<CR>`       | Expand / collapse (children load lazily)                   |
+| `l` / `h`    | Expand (on an expanded node: go to its first child) / collapse (on a collapsed node: go to its parent) |
 | `f`          | Jump to a loaded table via `vim.ui.select`                 |
 | `K`          | Show the table's structure in a float, like `K` on a table name in the editor: columns with their types and keys, then its indexes (on a column: its type and keys) |
 | `y`          | Yank the qualified, escaped name (db.table, backticked)     |

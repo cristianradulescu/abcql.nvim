@@ -277,6 +277,36 @@ function Tree.qualified_name(node)
   return nil
 end
 
+--- Whether a node can be expanded (has, or can load, children)
+--- @param node TreeNode
+--- @return boolean
+function Tree.is_expandable(node)
+  return node.type ~= "column" and node.type ~= "constraint" and node.type ~= "index"
+end
+
+--- The node whose children hold this one; nil for a datasource (its parent, the root, has no line)
+--- @param node TreeNode
+--- @return TreeNode|nil
+function Tree.parent_of(node)
+  local function find(current)
+    for _, child in ipairs(current.children or {}) do
+      if child == node then
+        return current
+      end
+      local found = find(child)
+      if found then
+        return found
+      end
+    end
+    return nil
+  end
+  local parent = state.root and find(state.root)
+  if parent == state.root then
+    return nil
+  end
+  return parent
+end
+
 --- Reload a node's children from the database (drops the cached subtree)
 --- @param node TreeNode
 --- @param callback function|nil Called after the reload completes
@@ -288,7 +318,7 @@ function Tree.reload_node(node, callback)
     end
     return
   end
-  if node.type == "column" or node.type == "constraint" or node.type == "index" then
+  if not Tree.is_expandable(node) then
     return
   end
   node.children = nil
@@ -398,7 +428,7 @@ end
 --- @param node TreeNode Node to toggle
 --- @param callback function|nil Called after toggle completes (for UI refresh)
 function Tree.toggle_node(node, callback)
-  if node.type == "column" or node.type == "constraint" or node.type == "index" then
+  if not Tree.is_expandable(node) then
     return
   end
 

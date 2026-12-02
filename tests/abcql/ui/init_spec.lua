@@ -491,6 +491,51 @@ describe("UI", function()
     end)
   end)
 
+  describe("tree navigation", function()
+    it("expands with l and collapses or climbs with h", function()
+      UI.open()
+      UI.toggle_tree()
+      local ds_node = require("abcql.ui.tree").get_root().children[1]
+      local column = { type = "column", name = "id", level = 2, expanded = false, metadata = {} }
+      local orders =
+        { type = "table", name = "orders", level = 1, expanded = false, children = { column }, metadata = {} }
+      ds_node.expanded = false
+      ds_node.children = { orders }
+      UI.refresh_tree()
+      local tree_win = vim.fn.bufwinid(vim.fn.bufnr("[abcql] Data Sources"))
+      vim.api.nvim_set_current_win(tree_win)
+      vim.api.nvim_win_set_cursor(tree_win, { 1, 0 })
+      local function line()
+        return vim.api.nvim_win_get_cursor(tree_win)[1]
+      end
+
+      vim.cmd("normal l")
+      assert.is_true(ds_node.expanded)
+      assert.are.equal(1, line())
+      vim.cmd("normal l")
+      assert.are.equal(2, line())
+      vim.cmd("normal l")
+      assert.is_true(orders.expanded)
+      vim.cmd("normal l")
+      assert.are.equal(3, line())
+      vim.cmd("normal l")
+      assert.are.equal(3, line())
+
+      vim.cmd("normal h")
+      assert.are.equal(2, line())
+      vim.cmd("normal h")
+      assert.is_false(orders.expanded)
+      assert.are.equal(2, line())
+      vim.cmd("normal h")
+      assert.are.equal(1, line())
+      vim.cmd("normal h")
+      assert.is_false(ds_node.expanded)
+      assert.has_no.errors(function()
+        vim.cmd("normal h")
+      end)
+    end)
+  end)
+
   describe("tree structure float", function()
     it("shows the structure of the table under the cursor on K", function()
       local Backend = require("abcql.backend")
