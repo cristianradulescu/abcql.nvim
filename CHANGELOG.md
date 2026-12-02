@@ -21,6 +21,8 @@ breaking change.
   first child, `h` on a collapsed node (or a column, key or index) moves to its parent.
 - A datasource tree node shows `loading...` while its children are fetched, and expanding it again
   before they arrive no longer starts a second fetch.
+- An expanded datasource tree node with nothing in it (a table without keys or indexes, a database
+  without tables) shows `(none)` instead of nothing.
 
 ### Changed
 

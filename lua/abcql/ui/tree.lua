@@ -232,6 +232,13 @@ function Tree.render(root, opts)
       for _, child in ipairs(node.children) do
         render_node(child)
       end
+      -- An empty folder (no keys, no indexes, no tables) says so rather than looking unloaded
+      if #node.children == 0 then
+        local empty = get_indent(node.level + 1) .. "(none)"
+        table.insert(lines, empty)
+        table.insert(highlights, { line = line_num - 1, group = "AbcqlTreeType", col_start = 0, col_end = #empty })
+        line_num = line_num + 1
+      end
     end
   end
 

@@ -345,6 +345,19 @@ describe("Tree.render", function()
     assert.are.equal("  > ~ order_totals", lines[3])
   end)
 
+  it("says (none) under an expanded node without children", function()
+    local root = Tree.build_from_registry(registry({ "dev" }))
+    local ds = root.children[1]
+    ds.expanded = true
+    local folder =
+      { type = "indexes_folder", name = "Indexes", level = 1, expanded = true, children = {}, metadata = {} }
+    ds.children = { folder }
+    local lines = Tree.render(root)
+    assert.are.equal("    (none)", lines[3])
+    assert.is_nil(Tree.get_node_at_line(3))
+    assert.are.equal("", lines[4])
+  end)
+
   it("says so when no datasource is configured", function()
     local root = Tree.build_from_registry(registry({}))
     local lines = Tree.render(root)
