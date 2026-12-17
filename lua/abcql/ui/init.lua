@@ -50,6 +50,8 @@ local state = {
 
   -- 1-indexed buffer line of the table's top border (cells start 3 lines below)
   table_top_line = nil,
+  -- Layout the current table was rendered with (abcql.ui.format.layouts)
+  current_layout = nil,
 
   -- Winbar text for the results window (context of the displayed result), and the arguments it
   -- was built from so switching tabs can rebuild it
@@ -68,7 +70,14 @@ local state = {
 --- Read the `ui` config section with defaults for anything missing
 --- @return abcql.Config.UI
 local function ui_config()
-  local defaults = { results_height = 0.4, tree_width = 30, icons = true, cell_max_width = 50 }
+  local defaults = {
+    results_height = 0.4,
+    tree_width = 30,
+    icons = true,
+    cell_max_width = 50,
+    table_style = "minimal",
+    row_numbers = true,
+  }
   local ok, config = pcall(require, "abcql.config")
   if not ok or type(config.ui) ~= "table" then
     return defaults
@@ -148,7 +157,8 @@ local function apply_panel_win_options(win, opts)
 end
 
 --- Right-aligned winbar hint (results and tree panels) pointing at the `g?` keys legend
-local KEYS_HINT = "%= %#AbcqlFooter#g? keys %*"
+local KEYS_LABEL = "%#AbcqlFooter#g? keys %*"
+local KEYS_HINT = "%= " .. KEYS_LABEL
 
 --- Set the results window winbar (no-op when the window is hidden)
 --- @param text string Already-escaped winbar text
@@ -173,38 +183,54 @@ local function datasource_label(ds)
   return ds.name
 end
 
---- Build the results winbar: the Result/Output tabs, then the context of the displayed result
+--- Status glyph shown after the tabs, by outcome
+local STATUS_GLYPHS = {
+  ok = { "✓", "AbcqlSuccess" },
+  error = { "✗", "AbcqlError" },
+  running = { "●", "AbcqlRunning" },
+}
+
+--- Build the results winbar: the Result/Output tabs, the outcome glyph and where the result came
+--- from on the left; the summary (row count, view, duration) and the keys hint on the right
 --- @param opts abcql.UI.DisplayOpts
 --- @param summary string Result summary (row count, duration...)
 --- @param summary_group string Highlight group for the summary
+--- @param status "ok"|"error"|"running"|nil Outcome glyph (none before the first query)
 --- @return string
-local function build_results_winbar(opts, summary, summary_group)
+local function build_results_winbar(opts, summary, summary_group, status)
   local tabs = {}
   for _, tab in ipairs({ { "result", "Result" }, { "output", "Output" } }) do
     local group = state.results_tab == tab[1] and "AbcqlTabActive" or "AbcqlTabInactive"
     table.insert(tabs, "%#" .. group .. "# " .. tab[2] .. " %*")
   end
   -- %< truncates the context, never the tabs, when the window is too narrow
-  local parts = { table.concat(tabs) .. "%<" }
+  local left = table.concat(tabs, " ") .. "%<  "
+  local glyph = STATUS_GLYPHS[status]
+  if glyph then
+    left = left .. "%#" .. glyph[2] .. "#" .. glyph[1] .. "%* "
+  end
+  local context = {}
   local label = datasource_label(opts.datasource)
   if label then
     local group = opts.datasource.highlight or "AbcqlDatasource"
-    table.insert(parts, "%#" .. group .. "#" .. escape_statusline(label) .. "%*")
+    table.insert(context, "%#" .. group .. "#" .. escape_statusline(label) .. "%*")
   end
   if opts.history_position then
-    table.insert(parts, "%#AbcqlQueryLabel#" .. escape_statusline(opts.history_position) .. "%*")
+    table.insert(context, "%#AbcqlQueryLabel#" .. escape_statusline(opts.history_position) .. "%*")
   end
-  table.insert(parts, "%#" .. summary_group .. "#" .. escape_statusline(summary) .. "%*")
-  return table.concat(parts, " %#AbcqlBorder#•%* ") .. KEYS_HINT
+  left = left .. table.concat(context, " %#AbcqlBorder#•%* ")
+  local right = "%#" .. summary_group .. "#" .. escape_statusline(summary) .. "%*"
+  return left .. "%=" .. right .. "  " .. KEYS_LABEL
 end
 
 --- Build and set the results winbar, remembering its arguments for tab switches
 --- @param opts abcql.UI.DisplayOpts
 --- @param summary string
 --- @param summary_group string
-local function update_results_winbar(opts, summary, summary_group)
-  state.winbar_args = { opts, summary, summary_group }
-  set_results_winbar(build_results_winbar(opts, summary, summary_group))
+--- @param status "ok"|"error"|"running"|nil
+local function update_results_winbar(opts, summary, summary_group, status)
+  state.winbar_args = { opts, summary, summary_group, status }
+  set_results_winbar(build_results_winbar(opts, summary, summary_group, status))
 end
 
 --- Create the results buffer
@@ -274,18 +300,24 @@ local function toggle_results_tab()
   show_results_tab(state.results_tab == "output" and "result" or "output")
 end
 
---- Byte offsets of each data cell on a table line.
---- Format: │ col1 │ col2 │ col3 │ — each │ is 3 bytes in UTF-8.
+--- Layout of the table on screen (boxed when nothing has been rendered yet)
+--- @return abcql.ui.TableLayout
+local function table_layout()
+  return state.current_layout or require("abcql.ui.format").layouts.boxed
+end
+
+--- Byte offsets of each data cell on a table line: `prefix cell sep cell ... suffix`
+--- (see abcql.ui.format.layouts; │ is 3 bytes in UTF-8).
 --- @return { start: number, stop: number }[] 0-indexed byte ranges (stop exclusive)
 local function cell_byte_ranges()
   local widths = state.current_widths or {}
+  local layout = table_layout()
   local ranges = {}
-  local byte_pos = 0
+  local cell_start = #layout.prefix
   for _, width in ipairs(widths) do
-    local cell_start = byte_pos + 4 -- "│ " = 3 bytes + 1 space
     local cell_end = cell_start + width
     table.insert(ranges, { start = cell_start, stop = cell_end })
-    byte_pos = cell_end + 1 -- trailing space before the next │
+    cell_start = cell_end + #layout.sep
   end
   return ranges
 end
@@ -316,8 +348,12 @@ local function column_at_cursor()
     return nil
   end
   local cursor = vim.api.nvim_win_get_cursor(0)
-  -- top border, header, separator, data rows (or the "no rows" line), bottom border
-  local table_end_line = state.table_top_line + 3 + math.max(visible_row_count(), 1)
+  -- (top border,) header, separator, data rows or the "no rows" line, (bottom border)
+  local layout = table_layout()
+  local table_end_line = state.table_top_line
+    + layout.data_offset
+    + math.max(visible_row_count(), 1)
+    - (layout.boxed and 0 or 1)
   if cursor[1] < state.table_top_line or cursor[1] > table_end_line then
     return nil
   end
@@ -338,8 +374,7 @@ local function get_cell_at_cursor()
   local line_num = cursor[1] -- 1-indexed
   local col = cursor[2] -- 0-indexed byte position
 
-  -- top border, header row, separator, then data rows
-  local data_start_line = state.table_top_line + 3
+  local data_start_line = state.table_top_line + table_layout().data_offset
   local data_end_line = data_start_line + visible_row_count() - 1
 
   if line_num < data_start_line or line_num > data_end_line then
@@ -470,7 +505,7 @@ local function move_cell(direction)
     return
   end
   local ranges = cell_byte_ranges()
-  local data_start_line = state.table_top_line + 3
+  local data_start_line = state.table_top_line + table_layout().data_offset
   local row_count = visible_row_count()
   if row_count == 0 then
     return
@@ -1097,7 +1132,10 @@ end
 --- Sync the sticky header float with the results window's scroll position
 local function update_sticky_header()
   local show = state.results_tab == "result" and state.results_visible and state.table_top_line
-  require("abcql.ui.sticky_header").update(show and state.results_win or nil, show and state.table_top_line + 1 or nil)
+  require("abcql.ui.sticky_header").update(
+    show and state.results_win or nil,
+    show and state.table_top_line + table_layout().header_offset or nil
+  )
 end
 
 --- Register the WinClosed autocmd for the results window
@@ -1539,7 +1577,7 @@ end
 --- @param group string Highlight group for the outcome
 --- @param outcome string[]|nil Outcome lines for the Output tab (default: the summary)
 local function show_outcome(opts, summary, group, outcome)
-  update_results_winbar(opts, summary, group)
+  update_results_winbar(opts, summary, group, group == "AbcqlError" and "error" or "ok")
   render_output(opts, outcome or { summary }, group)
 end
 
@@ -1560,7 +1598,8 @@ function UI.set_running(query, datasource)
     update_results_winbar(
       opts,
       string.format("running… %s  (<C-c> cancel)", format_duration(elapsed)),
-      "AbcqlRunning"
+      "AbcqlRunning",
+      "running"
     )
     vim.cmd("redrawstatus")
   end
@@ -1592,6 +1631,31 @@ local function set_results_lines(buf, lines, keep_position)
   end
 end
 
+--- Right-align columns whose every non-NULL loaded value is a number
+--- @param rows table[] All loaded rows (not just the visible ones, so filtering doesn't move columns)
+--- @param count number Column count
+--- @return ("left"|"right")[]
+local function numeric_alignment(rows, count)
+  local Nulls = require("abcql.db.nulls")
+  local is_number = require("abcql.ui.highlights").is_number
+  local aligns = {}
+  for i = 1, count do
+    local numeric, seen = true, false
+    for _, row in ipairs(rows) do
+      local cell = row[i]
+      if not Nulls.is_null(cell) then
+        seen = true
+        if not is_number(Nulls.text(cell)) then
+          numeric = false
+          break
+        end
+      end
+    end
+    aligns[i] = (numeric and seen) and "right" or "left"
+  end
+  return aligns
+end
+
 --- Render a result (or error string) into the results buffer, through state.current_view for tables.
 --- Updates the table geometry (current_widths, table_top_line, visible_rows) but not which result
 --- is current.
@@ -1607,6 +1671,7 @@ local function render(buf, results, opts, keep_position)
   local lines = {}
 
   state.table_top_line = nil
+  state.current_layout = nil
   state.visible_rows = nil
   require("abcql.ui.sticky_header").hide()
   if type(results) ~= "table" then
@@ -1704,35 +1769,51 @@ local function render(buf, results, opts, keep_position)
   -- Widths come from every loaded row, so the layout doesn't jump while filtering
   local widths = format.calculate_column_widths(header_labels, all_rows, ui_config().cell_max_width)
 
+  local layout = format.layout(ui_config().table_style)
+  if ui_config().row_numbers then
+    -- As wide as the loaded row count, so filtering doesn't shift the columns
+    layout = format.with_gutter(layout, #tostring(math.max(#all_rows, 1)))
+  end
+  local aligns = numeric_alignment(all_rows, #widths)
+
   -- Store geometry for cell detection (used by the K popup and cell motions)
   state.current_widths = widths
+  state.current_layout = layout
   state.table_top_line = #lines + 1
   state.visible_rows = visible
 
-  table.insert(lines, format.create_top_border(widths))
-  table.insert(lines, format.format_row(header_labels, widths))
-  table.insert(lines, format.create_separator(widths))
+  local gutter = format.gutter_blank(layout)
+  if layout.boxed then
+    table.insert(lines, gutter .. format.create_top_border(widths))
+  end
+  table.insert(lines, format.format_row(header_labels, widths, layout, aligns))
+  table.insert(lines, format.create_header_rule(widths, layout))
 
   if #rows == 0 then
-    local inner_width = vim.fn.strdisplaywidth(format.format_row(header_labels, widths)) - 2
     local message = #all_rows == 0 and " No rows returned" or " No rows match the filter"
     if results.rows_omitted then
       message = " Rows not saved in history"
     end
-    table.insert(lines, format.border.vertical .. format.pad_right(message, inner_width) .. format.border.vertical)
-    table.insert(lines, format.create_bottom_border(widths))
-  else
-    for _, row in ipairs(rows) do
-      table.insert(lines, format.format_row(row, widths))
+    if layout.boxed then
+      local inner_width = format.table_width(widths, layout) - #gutter - 2
+      table.insert(
+        lines,
+        gutter .. format.border.vertical .. format.pad_right(message, inner_width) .. format.border.vertical
+      )
+    else
+      table.insert(lines, message)
     end
-    table.insert(lines, format.create_bottom_border(widths))
+  else
+    for i, row in ipairs(rows) do
+      table.insert(lines, format.format_row(row, widths, layout, aligns, i))
+    end
+  end
+  if layout.boxed then
+    table.insert(lines, gutter .. format.create_bottom_border(widths))
   end
 
-  -- Track where the table ends for footer highlighting
-  local table_end_line = #lines
-
-  -- Compact footer: "2 rows • 45ms", or "12 of 1,000 rows • filter: … • sorted by … ▲" with a view
-  local footer_parts = {}
+  -- Summary for the winbar: "2 rows • 45ms", or "12 of 1,000 rows • filter: … • sorted by … ▲"
+  local summary_parts = {}
   local filtered = view ~= nil and #view.filters > 0
   local loaded = format.format_row_count(#all_rows)
   if results.rows_omitted then
@@ -1741,34 +1822,28 @@ local function render(buf, results, opts, keep_position)
     loaded = string.format("first %s (max_rows limit)", loaded)
   end
   if filtered then
-    table.insert(footer_parts, string.format("%s of %s", format.format_number(#rows), loaded))
+    table.insert(summary_parts, string.format("%s of %s", format.format_number(#rows), loaded))
   elseif results.truncated then
-    table.insert(footer_parts, "showing " .. loaded)
+    table.insert(summary_parts, "showing " .. loaded)
   else
-    table.insert(footer_parts, loaded)
+    table.insert(summary_parts, loaded)
   end
-  vim.list_extend(footer_parts, View.describe(view, results.headers))
+  vim.list_extend(summary_parts, View.describe(view, results.headers))
   -- The statement was sent with an added LIMIT: at that count the result may be partial.
   local limit_hit = results.auto_limit ~= nil and #all_rows >= results.auto_limit
   if results.auto_limit then
-    table.insert(footer_parts, string.format("auto LIMIT %d", results.auto_limit))
+    table.insert(summary_parts, string.format("auto LIMIT %d", results.auto_limit))
   end
   if results.duration_ms then
-    table.insert(footer_parts, format_duration(results.duration_ms))
+    table.insert(summary_parts, format_duration(results.duration_ms))
   end
-  local summary = table.concat(footer_parts, " • ")
-  table.insert(lines, " " .. summary)
+  local summary = table.concat(summary_parts, " • ")
 
   set_results_lines(buf, lines, keep_position)
   update_sticky_header()
 
   -- Apply syntax highlighting
-  highlights.apply_highlights(buf, { headers = header_labels, rows = rows }, 0, widths)
-
-  -- Highlight footer lines
-  for i = table_end_line, #lines - 1 do
-    highlights.apply_footer_highlight(buf, i)
-  end
+  highlights.apply_highlights(buf, { headers = header_labels, rows = rows }, state.table_top_line - 1, widths, layout)
 
   local summary_hl = (results.truncated or limit_hit) and "AbcqlTruncated" or "AbcqlFooter"
   show_outcome(opts, summary, summary_hl)

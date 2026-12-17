@@ -7,6 +7,9 @@ local loader = require("abcql.config.loader")
 ---@field tree_width number Datasource tree width in columns
 ---@field icons boolean Use Nerd Font icons in the tree (false falls back to plain ASCII)
 ---@field cell_max_width number Maximum rendered width of a results cell before truncation
+---@field table_style "minimal"|"boxed" Results table: header rule only, or box-drawn borders around every cell
+---@field row_numbers boolean Number the rows of a results table in a gutter before the first column
+---@field run_marker "sign"|"line" Last executed statement: sign-column bar + line numbers, or a line background
 
 ---@class abcql.Config.Query
 ---@field confirm "always"|"writes"|"never" When to show the confirmation prompt before executing
@@ -48,6 +51,9 @@ local defaults = {
     tree_width = 30,
     icons = true,
     cell_max_width = 50,
+    table_style = "minimal",
+    row_numbers = true,
+    run_marker = "sign",
   },
   query = {
     confirm = "writes",

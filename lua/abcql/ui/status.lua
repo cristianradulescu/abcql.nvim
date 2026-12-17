@@ -1,5 +1,6 @@
---- Run status: the lines of the last executed statement get a green (ok) or red (error)
---- background. Only one statement is marked at a time, across all buffers.
+--- Run status: the lines of the last executed statement get a green (ok) or red (error) marker
+--- (ui.run_marker: a sign-column bar, or a line background). Only one statement is marked at a
+--- time, across all buffers.
 ---@class abcql.ui.Status
 local M = {}
 
@@ -28,7 +29,16 @@ function M.running(mark)
   end
 end
 
---- Colour the statement's lines by outcome.
+--- Configured marker style: "sign" (sign-column bar + line number, the default) or "line" (background)
+--- @return "sign"|"line"
+local function marker_style()
+  local ok, config = pcall(require, "abcql.config")
+  local style = ok and type(config.ui) == "table" and config.ui.run_marker or nil
+  return style == "line" and "line" or "sign"
+end
+
+--- Mark the statement's lines by outcome: a green (ok) or red (error) bar in the sign column with
+--- the line numbers in the same colour, or with ui.run_marker = "line" a background on every line.
 --- @param mark abcql.ui.StatusMark|nil
 --- @param err string|nil
 function M.done(mark, err)
@@ -36,10 +46,16 @@ function M.done(mark, err)
     return
   end
   M.clear()
-  local hl = err and "AbcqlRunError" or "AbcqlRunOk"
+  local opts
+  if marker_style() == "line" then
+    opts = { line_hl_group = err and "AbcqlRunError" or "AbcqlRunOk" }
+  else
+    local hl = err and "AbcqlRunErrorSign" or "AbcqlRunOkSign"
+    opts = { sign_text = "▎", sign_hl_group = hl, number_hl_group = hl }
+  end
   local last = vim.api.nvim_buf_line_count(mark.bufnr)
   for line = mark.start_line, math.min(mark.end_line, last) do
-    vim.api.nvim_buf_set_extmark(mark.bufnr, NS, line - 1, 0, { line_hl_group = hl })
+    vim.api.nvim_buf_set_extmark(mark.bufnr, NS, line - 1, 0, opts)
   end
 end
 

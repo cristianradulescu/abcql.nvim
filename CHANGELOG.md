@@ -9,6 +9,36 @@ breaking change.
 
 ## [Unreleased]
 
+### Added
+
+- `ui.table_style`: `"minimal"` (new default) draws results with a single header rule, no box
+  around the table and no spacer lines; `"boxed"` keeps the previous borders.
+- `ui.run_marker`: `"sign"` (new default) marks the last executed statement with a green/red bar
+  in the sign column and coloured line numbers (`AbcqlRunOkSign` / `AbcqlRunErrorSign`); `"line"`
+  keeps the previous line background (`AbcqlRunOk` / `AbcqlRunError`).
+- Results rows are numbered in a dim gutter before the first column (`AbcqlRowNumber`, links to
+  `LineNr`); the numbers follow the rows as shown, after sorting and filtering. `ui.row_numbers =
+  false` turns it off.
+- Dates and datetimes in results have their own highlight group, `AbcqlDate` (links to `Type`).
+- The results winbar shows a ✓ / ✗ / ● status glyph for success, error and a running query.
+
+### Changed
+
+- Numeric columns in results are right-aligned.
+- The results summary (row count, filters, sort, duration) moved from the line under the table
+  to the right of the results winbar; the footer line is gone.
+- Results rows are no longer striped: `AbcqlRowOdd` is empty by default (was a link to
+  `CursorLine`), so the cursor line shows on every row. To get stripes back, give `AbcqlRowOdd` a
+  background (the cursor line is then hidden on those rows); they now stop at the table's edge
+  instead of running to the window edge.
+- `AbcqlHeader` defaults to bold `Normal` text (was `Title`), and `AbcqlTabActive` to `PmenuSel`
+  (was `TabLineSel`), so the active tab stands out in colorschemes where `TabLineSel` is plain.
+- The editor winbar separates `abcql › datasource › database` with `›`.
+
+### Fixed
+
+- Abcql's highlight groups are defined again after a `:colorscheme` change, which clears them.
+
 ## [2.1.0] - 2026-12-02
 
 ### Added

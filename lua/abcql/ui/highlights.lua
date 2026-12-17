@@ -36,9 +36,17 @@ end
 --- Define highlight groups with sensible defaults
 --- These link to existing highlight groups so they adapt to the user's colorscheme
 function M.setup()
+  -- A colorscheme switch runs `:highlight clear`, which drops these groups: define them again
+  vim.api.nvim_create_autocmd("ColorScheme", {
+    group = vim.api.nvim_create_augroup("abcql_highlights", { clear = true }),
+    callback = function()
+      M.setup()
+    end,
+  })
+
   -- Table structure
   vim.api.nvim_set_hl(0, "AbcqlBorder", { link = "Comment", default = true })
-  vim.api.nvim_set_hl(0, "AbcqlHeader", { link = "Title", default = true })
+  vim.api.nvim_set_hl(0, "AbcqlHeader", { bold = true, default = true })
   vim.api.nvim_set_hl(0, "AbcqlHeaderSeparator", { link = "Comment", default = true })
 
   -- Cell values
@@ -47,10 +55,13 @@ function M.setup()
   vim.api.nvim_set_hl(0, "AbcqlString", { link = "String", default = true })
   vim.api.nvim_set_hl(0, "AbcqlBoolean", { link = "Boolean", default = true })
   vim.api.nvim_set_hl(0, "AbcqlBinary", { link = "Special", default = true })
+  vim.api.nvim_set_hl(0, "AbcqlDate", { link = "Type", default = true })
 
-  -- Alternating rows (subtle background difference)
+  -- Alternating rows: no stripes by default. A background set here hides 'cursorline' on those
+  -- rows (extmark highlights win over CursorLine), so stripes are opt-in.
   vim.api.nvim_set_hl(0, "AbcqlRowEven", { default = true })
-  vim.api.nvim_set_hl(0, "AbcqlRowOdd", { link = "CursorLine", default = true })
+  vim.api.nvim_set_hl(0, "AbcqlRowOdd", { default = true })
+  vim.api.nvim_set_hl(0, "AbcqlRowNumber", { link = "LineNr", default = true })
 
   -- Footer/metadata
   vim.api.nvim_set_hl(0, "AbcqlFooter", { link = "Comment", default = true })
@@ -64,6 +75,9 @@ function M.setup()
   -- Background of the last executed statement in the editor
   vim.api.nvim_set_hl(0, "AbcqlRunOk", { link = "DiffAdd", default = true })
   vim.api.nvim_set_hl(0, "AbcqlRunError", { link = "DiffDelete", default = true })
+  -- Sign-column bar and line number of the last executed statement (ui.run_marker = "sign")
+  vim.api.nvim_set_hl(0, "AbcqlRunOkSign", { link = "DiagnosticOk", default = true })
+  vim.api.nvim_set_hl(0, "AbcqlRunErrorSign", { link = "DiagnosticError", default = true })
   vim.api.nvim_set_hl(0, "AbcqlWarning", { link = "DiagnosticWarn", default = true })
 
   -- History query display
@@ -71,7 +85,7 @@ function M.setup()
 
   -- Winbar (editor datasource label + results context)
   vim.api.nvim_set_hl(0, "AbcqlWinbarLabel", { link = "Title", default = true })
-  vim.api.nvim_set_hl(0, "AbcqlTabActive", { link = "TabLineSel", default = true })
+  vim.api.nvim_set_hl(0, "AbcqlTabActive", { link = "PmenuSel", default = true })
   vim.api.nvim_set_hl(0, "AbcqlTabInactive", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "AbcqlDatasource", { link = "Function", default = true })
   vim.api.nvim_set_hl(0, "AbcqlReadonly", { link = "DiagnosticWarn", default = true })
@@ -89,7 +103,7 @@ end
 --- Check if a string looks like a number
 --- @param str string
 --- @return boolean
-local function is_number(str)
+function M.is_number(str)
   if str == nil or str == "" or str == "NULL" then
     return false
   end
@@ -100,6 +114,13 @@ end
 --- Check if a string is a hex literal, which is how abcql-backend renders binary values
 --- @param str string
 --- @return boolean
+--- Check if a string is a date or datetime (YYYY-MM-DD, optionally followed by a time)
+--- @param str string
+--- @return boolean
+local function is_date(str)
+  return str:match("^%d%d%d%d%-%d%d%-%d%d$") ~= nil or str:match("^%d%d%d%d%-%d%d%-%d%d[ T]%d%d:%d%d") ~= nil
+end
+
 local function is_binary(str)
   return str:match("^0x%x+$") ~= nil
 end
@@ -115,38 +136,75 @@ local function is_boolean(str)
   return lower == "true" or lower == "false" or lower == "1" or lower == "0"
 end
 
---- Find where each column's content starts in a rendered table line
---- Walks the line by display width (`│ ` then width + 3 per column), so multibyte text in
---- earlier cells doesn't skew the offsets.
+--- Find where each column's cell starts and ends in a rendered table line
+--- Walks the line by display width (prefix, then width + separator per column), so multibyte text
+--- in earlier cells doesn't skew the offsets.
 --- @param line string
 --- @param widths number[] Column widths
---- @return { start: number, width: number }[] start is the 1-based byte index of the content
-function M.column_starts(line, widths)
+--- @param layout abcql.ui.TableLayout|nil Defaults to the boxed layout
+--- @return { start: number, stop: number, width: number }[] 1-based byte index of the cell's first byte, and of the byte after it
+function M.column_starts(line, widths, layout)
+  layout = layout or require("abcql.ui.format").layouts.boxed
+  local sep_width = vim.fn.strdisplaywidth(layout.sep)
+  local bounds = {}
+  local target = vim.fn.strdisplaywidth(layout.prefix)
+  for i, width in ipairs(widths) do
+    bounds[i] = { start_disp = target, stop_disp = target + width }
+    target = target + width + sep_width
+  end
   local starts = {}
-  local target = 2
   local col_idx = 1
   local byte_pos, disp = 1, 0
-  for _, ch in ipairs(vim.fn.split(line, "\\zs")) do
-    if col_idx > #widths then
+  local chars = vim.fn.split(line, "\\zs")
+  table.insert(chars, "") -- sentinel: the end of the line closes the last cell
+  for _, ch in ipairs(chars) do
+    local b = bounds[col_idx]
+    if not b then
       break
     end
-    if disp >= target then
+    if disp >= b.start_disp and not starts[col_idx] then
       starts[col_idx] = { start = byte_pos, width = widths[col_idx] }
-      target = target + widths[col_idx] + 3
+    end
+    if disp >= b.stop_disp and starts[col_idx] then
+      starts[col_idx].stop = byte_pos
       col_idx = col_idx + 1
+      b = bounds[col_idx]
+      if b and disp >= b.start_disp then
+        starts[col_idx] = { start = byte_pos, width = widths[col_idx] }
+      end
     end
     byte_pos = byte_pos + #ch
     disp = disp + vim.fn.strdisplaywidth(ch)
   end
+  for i, info in pairs(starts) do
+    info.stop = info.stop or (#line + 1)
+    starts[i] = info
+  end
   return starts
+end
+
+--- 0-indexed byte range of the text inside a cell, padding excluded (nil for an empty cell)
+--- @param line string
+--- @param info { start: number, stop: number }
+--- @return number|nil, number|nil
+local function content_range(line, info)
+  local cell = line:sub(info.start, info.stop - 1)
+  local first = cell:find("%S")
+  if not first then
+    return nil, nil
+  end
+  local last = #cell - (cell:reverse():find("%S") - 1)
+  return info.start - 1 + first - 1, info.start - 1 + last
 end
 
 --- Apply highlights to the results buffer
 --- @param buf number Buffer ID
 --- @param results table Query results with headers and rows
---- @param line_offset number Starting line number (0-indexed)
+--- @param line_offset number Line of the table's first line (0-indexed)
 --- @param widths table Column widths array
-function M.apply_highlights(buf, results, line_offset, widths)
+--- @param layout abcql.ui.TableLayout|nil Defaults to the boxed layout
+function M.apply_highlights(buf, results, line_offset, widths, layout)
+  layout = layout or require("abcql.ui.format").layouts.boxed
   local headers = results.headers or {}
   local rows = results.rows or {}
 
@@ -154,79 +212,74 @@ function M.apply_highlights(buf, results, line_offset, widths)
     return
   end
 
-  -- Get the actual line content to calculate byte positions correctly
-  -- Unicode characters like │ are 3 bytes each
-  local lines = vim.api.nvim_buf_get_lines(buf, line_offset, line_offset + 4 + #rows, false)
+  local header_line = line_offset + layout.header_offset
+  local data_line = line_offset + layout.data_offset
+  local last_line = data_line + #rows + (layout.boxed and 1 or 0)
+  local lines = vim.api.nvim_buf_get_lines(buf, line_offset, last_line, false)
+  local function line_at(lnum)
+    return lines[lnum - line_offset + 1] or ""
+  end
 
-  -- Line 0: Top border
-  M.add(buf, "AbcqlBorder", line_offset, 0, -1)
+  if layout.boxed then
+    M.add(buf, "AbcqlBorder", line_offset, 0, -1)
+  end
 
-  -- Line 1: Header row - highlight entire line as border, then overlay header text
-  local header_line = line_offset + 1
-  M.add(buf, "AbcqlBorder", header_line, 0, -1)
-
-  local col_byte_positions = M.column_starts(lines[2] or "", widths)
-
-  -- Apply header highlights using calculated positions
-  for i, col_info in ipairs(col_byte_positions) do
-    if headers[i] then
-      local start_byte = col_info.start - 1 -- 0-indexed for nvim API
-      local header_text = tostring(headers[i])
-      local end_byte = start_byte + #header_text
-      M.add(buf, "AbcqlHeader", header_line, start_byte, end_byte)
+  -- Header row: the separators as border, then the header text
+  M.add(buf, "AbcqlBorder", header_line, 0, #line_at(header_line))
+  local header_text = line_at(header_line)
+  for i, info in ipairs(M.column_starts(header_text, widths, layout)) do
+    local s, e = content_range(header_text, info)
+    if headers[i] and s then
+      M.add(buf, "AbcqlHeader", header_line, s, e)
     end
   end
 
-  -- Line 2: Header separator
-  M.add(buf, "AbcqlHeaderSeparator", line_offset + 2, 0, -1)
+  M.add(buf, "AbcqlHeaderSeparator", header_line + 1, 0, #line_at(header_line + 1))
 
   -- Data rows
   for row_idx, row in ipairs(rows) do
-    local line_num = line_offset + 2 + row_idx -- +2 for top border and header
+    local line_num = data_line + row_idx - 1
+    local text = line_at(line_num)
     local row_hl = (row_idx % 2 == 0) and "AbcqlRowEven" or "AbcqlRowOdd"
 
-    -- Apply alternating row background to entire line
-    M.add(buf, row_hl, line_num, 0, -1)
+    -- Alternating row background, as wide as the table (not to the window edge)
+    M.add(buf, row_hl, line_num, 0, #text)
+    if layout.gutter_width then
+      M.add(buf, "AbcqlRowNumber", line_num, 0, layout.gutter_width + 1)
+    end
+    if layout.boxed then
+      M.add(buf, "AbcqlBorder", line_num, 0, #text)
+    end
 
-    -- Highlight individual cells based on content. Byte offsets are per line: a header cell can
-    -- hold multibyte text (the sort indicator) that shifts the columns after it on that line only.
-    local row_positions = M.column_starts(lines[row_idx + 3] or "", widths)
-    for i, col_info in ipairs(row_positions) do
+    -- Byte offsets are per line: a cell can hold multibyte text that shifts the columns after it
+    for i, info in ipairs(M.column_starts(text, widths, layout)) do
       local cell = row[i]
-      local null = Nulls.is_null(cell)
       local cell_str = Nulls.text(cell)
-      local start_byte = col_info.start - 1 -- 0-indexed
-
-      -- Calculate actual byte length of the cell content (might be truncated)
-      local display_width = vim.fn.strdisplaywidth(cell_str)
-      local actual_str = cell_str
-      if display_width > col_info.width then
-        -- Content was truncated, need to find truncated version
-        actual_str = require("abcql.ui.format").truncate(cell_str, col_info.width)
+      local s, e = content_range(text, info)
+      if s then
+        local cell_hl
+        -- only SQL NULL: a text value 'NULL' is highlighted as the string it is
+        if Nulls.is_null(cell) then
+          cell_hl = "AbcqlNull"
+        elseif is_boolean(cell_str) then
+          cell_hl = "AbcqlBoolean"
+        elseif M.is_number(cell_str) then
+          cell_hl = "AbcqlNumber"
+        elseif is_date(cell_str) then
+          cell_hl = "AbcqlDate"
+        elseif is_binary(cell_str) then
+          cell_hl = "AbcqlBinary"
+        else
+          cell_hl = "AbcqlString"
+        end
+        M.add(buf, cell_hl, line_num, s, e)
       end
-      local end_byte = start_byte + #actual_str
-
-      local cell_hl
-      -- only SQL NULL: a text value 'NULL' is highlighted as the string it is
-      if null then
-        cell_hl = "AbcqlNull"
-      elseif is_boolean(cell_str) then
-        cell_hl = "AbcqlBoolean"
-      elseif is_number(cell_str) then
-        cell_hl = "AbcqlNumber"
-      elseif is_binary(cell_str) then
-        cell_hl = "AbcqlBinary"
-      else
-        cell_hl = "AbcqlString"
-      end
-
-      M.add(buf, cell_hl, line_num, start_byte, end_byte)
     end
   end
 
-  -- Bottom border line
-  local bottom_line = line_offset + 3 + #rows
-  M.add(buf, "AbcqlBorder", bottom_line, 0, -1)
+  if layout.boxed then
+    M.add(buf, "AbcqlBorder", data_line + #rows, 0, -1)
+  end
 end
 
 --- Apply highlights for error display

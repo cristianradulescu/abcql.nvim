@@ -85,10 +85,12 @@ function Database.winbar_text(datasource, session_state)
   end
 
   local group = datasource.highlight or "AbcqlDatasource"
-  local text = string.format("%%#AbcqlWinbarLabel# abcql %%*%%#%s# %s %%*", group, datasource.name:gsub("%%", "%%%%"))
+  local sep = "%#AbcqlBorder#›%*"
+  local text =
+    string.format("%%#AbcqlWinbarLabel# abcql %%*%s%%#%s# %s %%*", sep, group, (datasource.name:gsub("%%", "%%%%")))
   local db = datasource.adapter and datasource.adapter.config and datasource.adapter.config.database
   if db and db ~= "" then
-    text = text .. " " .. db:gsub("%%", "%%%%")
+    text = text .. sep .. " " .. db:gsub("%%", "%%%%")
   end
   if datasource.readonly then
     text = text .. " %#AbcqlReadonly#[readonly]%*"

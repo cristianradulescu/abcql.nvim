@@ -59,4 +59,53 @@ describe("ui.highlights", function()
     assert.equals("AbcqlNull", groups[null_col])
     assert.equals("AbcqlString", groups[text_col])
   end)
+
+  it("highlights right-aligned numbers and dates in a minimal table, stripes stopping at its edge", function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    local layout = Format.layout("minimal")
+    local widths = { 4, 10 }
+    local aligns = { "right", "left" }
+    local lines = {
+      Format.format_row({ "id", "hired" }, widths, layout, aligns),
+      Format.create_header_rule(widths, layout),
+      Format.format_row({ "7", "2024-01-31" }, widths, layout, aligns),
+    }
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    assert.equals("    7  2024-01-31 ", lines[3])
+    Highlights.apply_highlights(
+      buf,
+      { headers = { "id", "hired" }, rows = { { "7", "2024-01-31" } } },
+      0,
+      widths,
+      layout
+    )
+    local found = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, { 2, 0 }, { 2, -1 }, { details = true })) do
+      found[m[4].hl_group] = lines[3]:sub(m[3] + 1, m[4].end_col)
+    end
+    assert.equals("7", found.AbcqlNumber)
+    assert.equals("2024-01-31", found.AbcqlDate)
+    assert.equals(lines[3], found.AbcqlRowOdd)
+  end)
+
+  it("dims the row-number gutter", function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    local layout = Format.with_gutter(Format.layout("minimal"), 2)
+    local widths = { 4 }
+    local lines = {
+      Format.format_row({ "name" }, widths, layout),
+      Format.create_header_rule(widths, layout),
+      Format.format_row({ "ann" }, widths, layout, nil, 12),
+    }
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    assert.equals("     name ", lines[1])
+    assert.equals(" 12  ann  ", lines[3])
+    Highlights.apply_highlights(buf, { headers = { "name" }, rows = { { "ann" } } }, 0, widths, layout)
+    local found = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, { 2, 0 }, { 2, -1 }, { details = true })) do
+      found[m[4].hl_group] = lines[3]:sub(m[3] + 1, m[4].end_col)
+    end
+    assert.equals(" 12", found.AbcqlRowNumber)
+    assert.equals("ann", found.AbcqlString)
+  end)
 end)

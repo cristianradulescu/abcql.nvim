@@ -5,6 +5,7 @@ describe("abcql.ui.status", function()
   local ns = vim.api.nvim_create_namespace("abcql_run_status")
 
   before_each(function()
+    package.loaded["abcql.config"] = nil
     Status.clear()
     bufnr = vim.api.nvim_create_buf(false, true)
     vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, { "SELECT 1", "FROM t;", "", "SELECT 2;" })
@@ -13,19 +14,30 @@ describe("abcql.ui.status", function()
   local function groups()
     local out = {}
     for _, m in ipairs(vim.api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, { details = true })) do
-      out[m[2] + 1] = m[4].line_hl_group
+      out[m[2] + 1] = m[4].line_hl_group or m[4].sign_hl_group
     end
     return out
   end
 
-  it("colours every line of a successful statement green", function()
+  it("marks every line of a successful statement with a green sign and line number", function()
     Status.done({ bufnr = bufnr, start_line = 1, end_line = 2 }, nil)
-    assert.same({ "AbcqlRunOk", "AbcqlRunOk" }, groups())
+    assert.same({ "AbcqlRunOkSign", "AbcqlRunOkSign" }, groups())
+    local mark = vim.api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, { details = true })[1][4]
+    assert.equals("▎", vim.trim(mark.sign_text))
+    assert.equals("AbcqlRunOkSign", mark.number_hl_group)
   end)
 
-  it("colours a failed statement red", function()
+  it("colours the lines' background with ui.run_marker = 'line'", function()
+    require("abcql.config").setup({ ui = { run_marker = "line" } })
+    Status.done({ bufnr = bufnr, start_line = 1, end_line = 2 }, nil)
+    assert.same({ "AbcqlRunOk", "AbcqlRunOk" }, groups())
     Status.done({ bufnr = bufnr, start_line = 4, end_line = 4 }, "boom")
     assert.same({ [4] = "AbcqlRunError" }, groups())
+  end)
+
+  it("marks a failed statement red", function()
+    Status.done({ bufnr = bufnr, start_line = 4, end_line = 4 }, "boom")
+    assert.same({ [4] = "AbcqlRunErrorSign" }, groups())
   end)
 
   it("keeps only the last executed statement marked", function()
@@ -33,12 +45,12 @@ describe("abcql.ui.status", function()
     Status.running({ bufnr = bufnr, start_line = 4, end_line = 4 })
     assert.same({}, groups())
     Status.done({ bufnr = bufnr, start_line = 4, end_line = 4 }, nil)
-    assert.same({ [4] = "AbcqlRunOk" }, groups())
+    assert.same({ [4] = "AbcqlRunOkSign" }, groups())
   end)
 
   it("ignores a missing mark and clamps lines past the buffer end", function()
     Status.done(nil, nil)
     Status.done({ bufnr = bufnr, start_line = 4, end_line = 99 }, nil)
-    assert.same({ [4] = "AbcqlRunOk" }, groups())
+    assert.same({ [4] = "AbcqlRunOkSign" }, groups())
   end)
 end)

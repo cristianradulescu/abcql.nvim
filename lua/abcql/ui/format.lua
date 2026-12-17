@@ -137,11 +137,90 @@ function M.sanitize_for_display(str)
   return str:gsub("\r\n", " "):gsub("\n", " "):gsub("\r", " "):gsub("\t", " ")
 end
 
+--- Table layouts. A table line is `prefix .. cell .. sep .. cell .. suffix`, each cell padded to its
+--- column width. `header_offset`/`data_offset` count lines from the table's first line to the
+--- header row and to the first data row.
+---@class abcql.ui.TableLayout
+---@field name "boxed"|"minimal"
+---@field prefix string
+---@field sep string
+---@field suffix string
+---@field boxed boolean Top/bottom borders and a box-drawn header separator
+---@field header_offset number
+---@field data_offset number
+---@field gutter_width number|nil Digits of the row-number gutter at the start of each line (see with_gutter)
+
+---@type table<string, abcql.ui.TableLayout>
+M.layouts = {
+  boxed = {
+    name = "boxed",
+    prefix = M.border.vertical .. " ",
+    sep = " " .. M.border.vertical .. " ",
+    suffix = " " .. M.border.vertical,
+    boxed = true,
+    header_offset = 1,
+    data_offset = 3,
+  },
+  minimal = {
+    name = "minimal",
+    prefix = " ",
+    sep = "  ",
+    suffix = " ",
+    boxed = false,
+    header_offset = 0,
+    data_offset = 2,
+  },
+}
+
+--- Layout for a `ui.table_style` value (unknown values fall back to "minimal")
+--- @param style string|nil
+--- @return abcql.ui.TableLayout
+function M.layout(style)
+  return M.layouts[style] or M.layouts.minimal
+end
+
+--- A layout with a row-number gutter in front of the table: `" " .. number .. " "`, right-aligned
+--- to `digits`. The gutter becomes part of `prefix` (blank on the header and rule lines), so
+--- every line keeps the same byte/display offsets; format_row fills in the number.
+--- @param layout abcql.ui.TableLayout
+--- @param digits number Width of the largest row number
+--- @return abcql.ui.TableLayout
+function M.with_gutter(layout, digits)
+  return vim.tbl_extend("force", layout, {
+    prefix = string.rep(" ", digits + 2) .. layout.prefix,
+    gutter_width = digits,
+  })
+end
+
+--- Blank space covering a layout's row-number gutter ("" without one), for lines drawn outside
+--- format_row (box borders, the "no rows" message)
+--- @param layout abcql.ui.TableLayout
+--- @return string
+function M.gutter_blank(layout)
+  return layout.gutter_width and string.rep(" ", layout.gutter_width + 2) or ""
+end
+
+--- Pad a string to the left with spaces (right-aligns it)
+--- @param str string
+--- @param len number
+--- @return string
+function M.pad_left(str, len)
+  local display_width = vim.fn.strdisplaywidth(str)
+  if display_width > len then
+    return M.truncate(str, len)
+  end
+  return string.rep(" ", len - display_width) .. str
+end
+
 --- Format a row with proper column widths and padding
 --- @param row table Array of cell values
 --- @param widths table Array of column widths
+--- @param layout abcql.ui.TableLayout|nil Defaults to the boxed layout
+--- @param aligns ("left"|"right")[]|nil Per-column alignment (default left)
+--- @param row_number number|nil Number shown in the layout's gutter (data rows only)
 --- @return string Formatted row string
-function M.format_row(row, widths)
+function M.format_row(row, widths, layout, aligns, row_number)
+  layout = layout or M.layouts.boxed
   local cells = {}
   for i = 1, #widths do
     local cell = row[i]
@@ -153,9 +232,39 @@ function M.format_row(row, widths)
     if cell_width > width then
       cell_str = M.truncate(cell_str, width)
     end
-    table.insert(cells, M.pad_right(cell_str, width))
+    local pad = (aligns and aligns[i] == "right") and M.pad_left or M.pad_right
+    table.insert(cells, pad(cell_str, width))
   end
-  return M.border.vertical .. " " .. table.concat(cells, " " .. M.border.vertical .. " ") .. " " .. M.border.vertical
+  local prefix = layout.prefix
+  if layout.gutter_width and row_number then
+    prefix = " " .. M.pad_left(tostring(row_number), layout.gutter_width) .. prefix:sub(layout.gutter_width + 2)
+  end
+  return prefix .. table.concat(cells, layout.sep) .. layout.suffix
+end
+
+--- Display width of a table line in a layout
+--- @param widths number[]
+--- @param layout abcql.ui.TableLayout
+--- @return number
+function M.table_width(widths, layout)
+  local total = vim.fn.strdisplaywidth(layout.prefix) + vim.fn.strdisplaywidth(layout.suffix)
+  for i, width in ipairs(widths) do
+    total = total + width + (i > 1 and vim.fn.strdisplaywidth(layout.sep) or 0)
+  end
+  return total
+end
+
+--- The line under the header row: a box-drawn separator, or one rule across the minimal table
+--- @param widths number[]
+--- @param layout abcql.ui.TableLayout|nil Defaults to the boxed layout
+--- @return string
+function M.create_header_rule(widths, layout)
+  layout = layout or M.layouts.boxed
+  if layout.boxed then
+    return M.gutter_blank(layout) .. M.create_separator(widths)
+  end
+  local inner = M.table_width(widths, layout) - vim.fn.strdisplaywidth(layout.prefix .. layout.suffix)
+  return layout.prefix .. string.rep(M.border.horizontal, inner) .. layout.suffix
 end
 
 --- Create the top border line

@@ -61,6 +61,9 @@ Requires Neovim >= 0.11.0 and Go >= 1.26 (to build the backend). No other plugin
         tree_width = 30,        -- datasource tree width in columns
         icons = true,           -- Nerd Font icons in the tree; false for plain ASCII
         cell_max_width = 50,    -- truncate wider cells (K shows the full value)
+        table_style = "minimal", -- "minimal" (header rule only) | "boxed" (borders around every cell)
+        row_numbers = true,     -- number the result rows (1..n as shown, after sort/filter)
+        run_marker = "sign",    -- last run statement: "sign" (sign-column bar) | "line" (background)
       },
       query = {
         confirm = "writes",     -- "always" | "writes" | "never": when to show the confirmation prompt
@@ -594,7 +597,7 @@ right (`g?` lists the results keys).
 
 A top-level `SELECT` (also `WITH ... SELECT` and a `UNION`) without a `LIMIT` of its own is sent
 with `LIMIT n` appended, so the server stops after `n` rows. The SQL in your buffer and in history
-stays as you wrote it; the footer and winbar show `auto LIMIT 1000` when a limit was added
+stays as you wrote it; the results winbar shows `auto LIMIT 1000` when a limit was added
 (highlighted when the result reached it, i.e. may be partial). The LIMIT is placed before a
 trailing `;`/comment and before `FOR UPDATE`/`FOR SHARE`/`LOCK IN SHARE MODE`.
 
@@ -607,7 +610,7 @@ trailing `;`/comment and before `FOR UPDATE`/`FOR SHARE`/`LOCK IN SHARE MODE`.
 - A `LIMIT` inside a subquery, derived table, CTE body or parenthesised UNION branch doesn't count.
 - Everything else (SHOW, EXPLAIN, CALL, `SELECT ... INTO`, a selection holding several statements,
   anything that isn't clearly a plain SELECT) is sent unchanged and capped by `query.max_rows`
-  instead; the footer then reads `showing first 1,000 rows (max_rows limit)` when the cap was hit.
+  instead; the winbar then reads `showing first 1,000 rows (max_rows limit)` when the cap was hit.
 
 | Key             | Action                                                |
 |-----------------|-------------------------------------------------------|
@@ -625,10 +628,10 @@ trailing `;`/comment and before `FOR UPDATE`/`FOR SHARE`/`LOCK IN SHARE MODE`.
 | `g?`            | Show this list of keys in a float                     |
 
 Sorting and filtering work on the loaded rows only, without re-running the query; on a partial
-result (`auto LIMIT` / `max_rows` in the footer) they don't see the rows that weren't fetched.
+result (`auto LIMIT` / `max_rows` in the winbar) they don't see the rows that weren't fetched.
 Text filters are case-insensitive substrings; numeric columns sort as numbers, NULLs first when
 ascending. Only SQL NULL is a NULL: a text value `'NULL'` is shown as plain text (without the NULL
-highlight), sorts and filters as text, and is exported and followed (`gf`) as the string it is. Filters combine with AND and are listed in the footer (`12 of 1,000 rows • filter: …`).
+highlight), sorts and filters as text, and is exported and followed (`gf`) as the string it is. Filters combine with AND and are listed in the results winbar (`12 of 1,000 rows • filter: …`).
 A new result, or moving through history, starts unsorted and unfiltered. Export and the cell keys
 (`K`, `yc`, `yr`, `yC`) act on what is shown.
 
