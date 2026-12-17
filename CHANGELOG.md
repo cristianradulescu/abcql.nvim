@@ -24,6 +24,8 @@ breaking change.
 
 ### Changed
 
+- Running several statements (the buffer, or a selection) marks every statement that ran, each
+  green or red by its outcome, instead of only the last one (or the one that failed).
 - Numeric columns in results are right-aligned.
 - The results summary (row count, filters, sort, duration) moved from the line under the table
   to the right of the results winbar; the footer line is gone.

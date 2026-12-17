@@ -537,8 +537,8 @@ describe("Query", function()
             return true, "id" .. #saved
           end
           local Status = require("abcql.ui.status")
-          Status.done = function(mark, err)
-            table.insert(marks, { mark = mark, err = err })
+          Status.done_all = function(entries)
+            vim.list_extend(marks, entries)
           end
           package.loaded["abcql.db.query"] = nil
           Query = require("abcql.db.query")
@@ -553,7 +553,11 @@ describe("Query", function()
           assert.are.equal(1, #displayed)
           assert.are.equal("SET @x = 1;\nSELECT @x;\nSELECT 2;", displayed[1].opts.sent_query)
           assert.are.equal("id3", displayed[1].opts.history_id)
-          assert.are.same({ bufnr = buf, start_line = 3, end_line = 3 }, marks[1].mark)
+          assert.are.same({
+            { mark = { bufnr = buf, start_line = 1, end_line = 1 } },
+            { mark = { bufnr = buf, start_line = 2, end_line = 2 } },
+            { mark = { bufnr = buf, start_line = 3, end_line = 3 } },
+          }, marks)
         end)
 
         it("shows the failing statement's error and keeps the earlier results", function()
@@ -567,8 +571,10 @@ describe("Query", function()
           assert.are.equal("boom", saved[2].err)
           assert.are.equal("SELECT @x", saved[2].query)
           assert.are.equal("boom", displayed[1].results)
-          assert.are.same({ bufnr = buf, start_line = 2, end_line = 2 }, marks[1].mark)
-          assert.are.equal("boom", marks[1].err)
+          assert.are.same({
+            { mark = { bufnr = buf, start_line = 1, end_line = 1 } },
+            { mark = { bufnr = buf, start_line = 2, end_line = 2 }, err = "boom" },
+          }, marks)
         end)
 
         it("marks the first statement when it is the one that failed", function()
@@ -638,7 +644,10 @@ describe("Query", function()
 
           package.loaded["abcql.config"].query.lint_dangerous = false
           Query.execute_selection()
-          assert.are.same({ bufnr = buf, start_line = 4, end_line = 4 }, marks[1].mark)
+          assert.are.same({
+            { mark = { bufnr = buf, start_line = 3, end_line = 3 } },
+            { mark = { bufnr = buf, start_line = 4, end_line = 4 } },
+          }, marks)
         end)
 
         it("warns that earlier statements may have been applied when cancelled", function()

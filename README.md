@@ -63,7 +63,7 @@ Requires Neovim >= 0.11.0 and Go >= 1.26 (to build the backend). No other plugin
         cell_max_width = 50,    -- truncate wider cells (K shows the full value)
         table_style = "minimal", -- "minimal" (header rule only) | "boxed" (borders around every cell)
         row_numbers = true,     -- number the result rows (1..n as shown, after sort/filter)
-        run_marker = "sign",    -- last run statement: "sign" (sign-column bar) | "line" (background)
+        run_marker = "sign",    -- last run statement(s): "sign" (sign-column bar) | "line" (background)
       },
       query = {
         confirm = "writes",     -- "always" | "writes" | "never": when to show the confirmation prompt
@@ -501,10 +501,20 @@ the datasource attaches itself, the UI opens, and the results appear below the e
 | Action                                   | Command / mapping                                   |
 |------------------------------------------|-----------------------------------------------------|
 | Run the statement under the cursor       | `:AbcqlQueryRun` (`<leader>Se` in the example config) |
-| Run the visual selection as one statement| `:AbcqlQueryRunSelection` (visual `<leader>Se`)      |
+| Run the visual selection (one statement, or several as a batch) | `:AbcqlQueryRunSelection` (visual `<leader>Se`) |
 | Run every statement in the buffer        | `:AbcqlQueryRunBuffer` (`<leader>SE`)                |
 | Cancel the running query                 | `:AbcqlQueryCancel`, or `<C-c>` in the results panel     |
 | Browse history                           | `:AbcqlHistoryPick` (`<leader>SH`)                      |
+
+To run a selection from a mapping, leave visual mode first so the `'<`/`'>` marks the command reads
+are set (otherwise it runs the previous selection):
+
+```lua
+vim.keymap.set("x", "<leader>Se", "<Esc><Cmd>AbcqlQueryRunSelection<CR>", { desc = "abcql execute selection" })
+```
+
+A selection holding several statements runs as one batch, like `:AbcqlQueryRunBuffer`: on one
+connection, stopping at the first error, with every statement that ran marked green or red.
 
 Statements are split on `;` with awareness of strings, backtick identifiers and `--`/`#`/`/* */`
 comments, so several statements can share a line and a `;` inside a string does not split. When a

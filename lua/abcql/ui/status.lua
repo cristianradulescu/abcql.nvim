@@ -1,6 +1,6 @@
---- Run status: the lines of the last executed statement get a green (ok) or red (error) marker
---- (ui.run_marker: a sign-column bar, or a line background). Only one statement is marked at a
---- time, across all buffers.
+--- Run status: the lines of the last run get a green (ok) or red (error) marker
+--- (ui.run_marker: a sign-column bar, or a line background). Only the last run is marked, across
+--- all buffers: one statement, or every statement of a batch that ran.
 ---@class abcql.ui.Status
 local M = {}
 
@@ -37,15 +37,10 @@ local function marker_style()
   return style == "line" and "line" or "sign"
 end
 
---- Mark the statement's lines by outcome: a green (ok) or red (error) bar in the sign column with
---- the line numbers in the same colour, or with ui.run_marker = "line" a background on every line.
---- @param mark abcql.ui.StatusMark|nil
+--- Mark one statement's lines (the buffer is valid).
+--- @param mark abcql.ui.StatusMark
 --- @param err string|nil
-function M.done(mark, err)
-  if not mark or not vim.api.nvim_buf_is_valid(mark.bufnr) then
-    return
-  end
-  M.clear()
+local function mark_lines(mark, err)
   local opts
   if marker_style() == "line" then
     opts = { line_hl_group = err and "AbcqlRunError" or "AbcqlRunOk" }
@@ -57,6 +52,30 @@ function M.done(mark, err)
   for line = mark.start_line, math.min(mark.end_line, last) do
     vim.api.nvim_buf_set_extmark(mark.bufnr, NS, line - 1, 0, opts)
   end
+end
+
+--- Mark the statements of a run by outcome, replacing the previous marker: a green (ok) or red
+--- (error) bar in the sign column with the line numbers in the same colour, or with
+--- ui.run_marker = "line" a background on every line.
+--- @param entries { mark: abcql.ui.StatusMark|nil, err: string|nil }[]
+function M.done_all(entries)
+  M.clear()
+  for _, entry in ipairs(entries) do
+    local mark = entry.mark
+    if mark and vim.api.nvim_buf_is_valid(mark.bufnr) then
+      mark_lines(mark, entry.err)
+    end
+  end
+end
+
+--- Mark one statement by outcome (see done_all).
+--- @param mark abcql.ui.StatusMark|nil
+--- @param err string|nil
+function M.done(mark, err)
+  if not mark or not vim.api.nvim_buf_is_valid(mark.bufnr) then
+    return
+  end
+  M.done_all({ { mark = mark, err = err } })
 end
 
 return M

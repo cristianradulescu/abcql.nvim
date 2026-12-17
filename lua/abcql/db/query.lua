@@ -627,11 +627,12 @@ local function run_batch(bufnr, datasource, statements)
       ";\n"
     )
     local _, history_id = History.save(text, datasource.name, database, nil, request_err)
-    Status.done({
-      bufnr = bufnr,
-      start_line = statements[1].start_line,
-      end_line = statements[#statements].end_line,
-    }, request_err)
+    Status.done_all({
+      {
+        mark = { bufnr = bufnr, start_line = statements[1].start_line, end_line = statements[#statements].end_line },
+        err = request_err,
+      },
+    })
     UI.display(request_err, nil, { datasource = datasource, query = text, history_id = history_id })
     return
   end
@@ -678,7 +679,6 @@ local function run_batch(bufnr, datasource, statements)
     -- failed) can't say how far the batch got, so it covers the whole batch.
     local stmt = statements[failed or #results]
     local shown = stmt
-    local mark = stmt and mark_of(stmt) or whole
     local text = stmt and stmt.text
       or table.concat(
         vim.tbl_map(function(s)
@@ -697,7 +697,18 @@ local function run_batch(bufnr, datasource, statements)
       _, history_id = History.save(text, datasource.name, database, nil, err)
     end
     stmt = stmt or statements[1]
-    Status.done(mark, err)
+    -- Every statement that ran is marked green; the failing one red, or the
+    -- whole batch when the error names no statement.
+    local marks = {}
+    for i = 1, #results do
+      marks[i] = { mark = mark_of(statements[i]) }
+    end
+    if err and failed then
+      table.insert(marks, { mark = mark_of(statements[failed]), err = err })
+    elseif err then
+      marks = { { mark = whole, err = err } }
+    end
+    Status.done_all(marks)
     UI.display(err or results[#results], nil, {
       datasource = datasource,
       query = text,

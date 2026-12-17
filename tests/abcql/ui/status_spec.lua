@@ -48,6 +48,15 @@ describe("abcql.ui.status", function()
     assert.same({ [4] = "AbcqlRunOkSign" }, groups())
   end)
 
+  it("marks every statement of a batch, each by its outcome", function()
+    Status.done({ bufnr = bufnr, start_line = 4, end_line = 4 }, nil)
+    Status.done_all({
+      { mark = { bufnr = bufnr, start_line = 1, end_line = 2 } },
+      { mark = { bufnr = bufnr, start_line = 4, end_line = 4 }, err = "boom" },
+    })
+    assert.same({ "AbcqlRunOkSign", "AbcqlRunOkSign", nil, "AbcqlRunErrorSign" }, groups())
+  end)
+
   it("ignores a missing mark and clamps lines past the buffer end", function()
     Status.done(nil, nil)
     Status.done({ bufnr = bufnr, start_line = 4, end_line = 99 }, nil)
