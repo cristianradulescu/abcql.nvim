@@ -4,7 +4,13 @@
 --- of the table once it has scrolled out of view. The float displays the *same buffer* as the
 --- results window, scrolled to the header line with the same `leftcol`, so highlights and
 --- horizontal scrolling come for free and the buffer itself is untouched.
+---
+--- It is the header line itself, not a popup about it: no border, the pane's background, and the
+--- header's groups swapped for underlined copies (`AbcqlStickyHeader`/`AbcqlStickyBorder`) so the
+--- rule that sits under the in-buffer header comes along on the same line.
 local M = {}
+
+M.WINHIGHLIGHT = "NormalFloat:Normal,AbcqlHeader:AbcqlStickyHeader,AbcqlBorder:AbcqlStickyBorder"
 
 local float_win = nil
 local float_parent = nil
@@ -42,6 +48,8 @@ function M.update(win, header_lnum)
     width = vim.api.nvim_win_get_width(win),
     height = 1,
     focusable = false,
+    -- Explicit: a float without one gets the global 'winborder'
+    border = "none",
     style = "minimal",
     zindex = 40,
   }
@@ -53,7 +61,7 @@ function M.update(win, header_lnum)
     float_parent = win
     vim.wo[float_win].wrap = false
     vim.wo[float_win].sidescrolloff = 0
-    vim.wo[float_win].winhighlight = "NormalFloat:Normal"
+    vim.wo[float_win].winhighlight = M.WINHIGHLIGHT
     vim.wo[float_win].winfixbuf = true
   end
 

@@ -98,6 +98,20 @@ function M.setup()
   vim.api.nvim_set_hl(0, "AbcqlTreeIcon", { link = "Special", default = true })
   vim.api.nvim_set_hl(0, "AbcqlTreeType", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "AbcqlTreeActive", { link = "Function", default = true })
+
+  M.setup_sticky_header()
+end
+
+--- The sticky header float shows the header line alone, without the rule line under it, so it
+--- remaps the header line's groups (see `sticky_header`) to copies underlined in the rule's colour:
+--- the float reads as the in-buffer header and its rule, in one line.
+function M.setup_sticky_header()
+  local rule = vim.api.nvim_get_hl(0, { name = "AbcqlHeaderSeparator", link = false })
+  for _, pair in ipairs({ { "AbcqlStickyHeader", "AbcqlHeader" }, { "AbcqlStickyBorder", "AbcqlBorder" } }) do
+    local base = vim.api.nvim_get_hl(0, { name = pair[2], link = false })
+    local spec = vim.tbl_extend("force", base, { underline = true, sp = rule.fg, default = true })
+    vim.api.nvim_set_hl(0, pair[1], spec)
+  end
 end
 
 --- Check if a string looks like a number
@@ -224,15 +238,20 @@ function M.apply_highlights(buf, results, line_offset, widths, layout)
     M.add(buf, "AbcqlBorder", line_offset, 0, -1)
   end
 
-  -- Header row: the separators as border, then the header text
-  M.add(buf, "AbcqlBorder", header_line, 0, #line_at(header_line))
+  -- Header row: the header text, and the gaps between (separators, padding, gutter) as border.
+  -- The two never overlap: overlapping extmark highlights combine, so a header over the border
+  -- would inherit its colour and italic.
   local header_text = line_at(header_line)
+  local gap_start = 0
   for i, info in ipairs(M.column_starts(header_text, widths, layout)) do
     local s, e = content_range(header_text, info)
     if headers[i] and s then
+      M.add(buf, "AbcqlBorder", header_line, gap_start, s)
       M.add(buf, "AbcqlHeader", header_line, s, e)
+      gap_start = e --[[@as number]]
     end
   end
+  M.add(buf, "AbcqlBorder", header_line, gap_start, #header_text)
 
   M.add(buf, "AbcqlHeaderSeparator", header_line + 1, 0, #line_at(header_line + 1))
 

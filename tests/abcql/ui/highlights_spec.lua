@@ -108,4 +108,45 @@ describe("ui.highlights", function()
     assert.equals(" 12", found.AbcqlRowNumber)
     assert.equals("ann", found.AbcqlString)
   end)
+
+  it("underlines the sticky header's groups in the header rule's colour", function()
+    for _, name in ipairs({ "AbcqlStickyHeader", "AbcqlStickyBorder" }) do
+      vim.api.nvim_set_hl(0, name, {})
+    end
+    vim.api.nvim_set_hl(0, "AbcqlHeaderSeparator", { fg = "#444a73" })
+    Highlights.setup()
+    local header = vim.api.nvim_get_hl(0, { name = "AbcqlStickyHeader" })
+    local border = vim.api.nvim_get_hl(0, { name = "AbcqlStickyBorder" })
+    assert.is_true(header.bold)
+    assert.is_true(header.underline)
+    assert.equals(0x444a73, header.sp)
+    assert.is_true(border.underline)
+    assert.equals(0x444a73, border.sp)
+  end)
+
+  it("keeps the border off the header text, so the header doesn't inherit its colour", function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    local layout = Format.with_gutter(Format.layout("minimal"), 2)
+    local widths = { 6, 4 }
+    local lines = {
+      Format.format_row({ "emp_no", "name" }, widths, layout),
+      Format.create_header_rule(widths, layout),
+      Format.format_row({ "1", "ann" }, widths, layout, nil, 1),
+    }
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    Highlights.apply_highlights(buf, { headers = { "emp_no", "name" }, rows = { { "1", "ann" } } }, 0, widths, layout)
+    local covered = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, { 0, 0 }, { 0, -1 }, { details = true })) do
+      for col = m[3], m[4].end_col - 1 do
+        assert.is_nil(covered[col], "byte " .. col .. " has two header-line highlights")
+        covered[col] = m[4].hl_group
+      end
+    end
+    local header = lines[1]
+    local emp = header:find("emp_no", 1, true) - 1
+    assert.equals("AbcqlHeader", covered[emp])
+    assert.equals("AbcqlHeader", covered[header:find("name", 1, true) - 1])
+    assert.equals("AbcqlBorder", covered[0])
+    assert.equals("AbcqlBorder", covered[emp + 6])
+  end)
 end)

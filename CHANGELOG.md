@@ -36,10 +36,16 @@ breaking change.
 - `AbcqlHeader` defaults to bold `Normal` text (was `Title`), and `AbcqlTabActive` to `PmenuSel`
   (was `TabLineSel`), so the active tab stands out in colorschemes where `TabLineSel` is plain.
 - The editor winbar separates `abcql › datasource › database` with `›`.
+- The sticky results header (shown once the header row scrolls out of view) carries the header
+  rule as an underline in the rule's colour (`AbcqlStickyHeader` / `AbcqlStickyBorder`, derived
+  from `AbcqlHeader` / `AbcqlBorder` and `AbcqlHeaderSeparator`), so the pinned line looks like the
+  in-buffer header and its rule.
 
 ### Fixed
 
 - Abcql's highlight groups are defined again after a `:colorscheme` change, which clears them.
+- The sticky results header no longer draws a border when `'winborder'` is set, and its header
+  text (like the header row's) no longer takes the colour and italic of `AbcqlBorder`.
 
 ## [2.1.0] - 2026-12-02
 
