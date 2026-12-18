@@ -1,4 +1,4 @@
-.PHONY: lint lint-backend format format-fix check test test-backend build version test-db-up test-db-down test-db-logs
+.PHONY: lint lint-backend format format-fix check test test-backend build version test-db-up test-db-down test-db-logs docs-install docs-dev docs-build
 
 # The release version lives in lua/abcql/version.lua; `build` stamps it into abcql-backend.
 VERSION := $(shell sed -n 's/^return "\(.*\)"$$/\1/p' lua/abcql/version.lua)
@@ -52,3 +52,12 @@ test-db-down:
 
 test-db-logs:
 	@docker compose logs -f employees-loader
+
+docs-install:
+	@cd docs && npm install
+
+docs-dev: docs-install
+	@cd docs && npm run dev
+
+docs-build: docs-install
+	@cd docs && npm run build

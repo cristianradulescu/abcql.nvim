@@ -20,7 +20,14 @@ make format         # stylua --check . (verify formatting)
 make format-fix     # stylua . (apply formatting)
 make check          # lint + format
 make test           # test-backend (go test ./backend/...) + the Lua test suite below
+make docs-dev       # VitePress dev server for docs/ (runs npm install in docs/ first)
+make docs-build     # build docs/ into docs/.vitepress/dist (fails on dead links)
 ```
+
+`docs/` is a VitePress site (own `package.json`; Mermaid diagrams via `vitepress-plugin-mermaid`):
+`guide/` and `reference/` for users, `architecture/`, `processes/` and `development/` for
+contributors. A user-visible change updates the matching docs page along with `README.md`, and
+`docs/reference/feature-status.md` when a capability is added, removed or changes scope.
 
 Rebuild `bin/abcql-backend` (`make build`) after every change under `backend/` and after pulling: the
 Lua side and the Go backend share a protocol and must match.

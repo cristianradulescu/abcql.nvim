@@ -1,0 +1,83 @@
+# UI layout & state
+
+## Layout
+
+```
+┌──────────────────────────────────────┬──────────────┐
+│ editor   (winbar: abcql › ds › db)   │ tree         │
+│                                      │ (optional,   │
+│                                      │  hidden by   │
+├──────────────────────────────────────┤  default)    │
+│ results  (winbar: Result | Output •  │              │
+│           ds/db • ✓ 12 rows • 3 ms)  │              │
+└──────────────────────────────────────┴──────────────┘
+```
+
+`abcql.ui` owns one module-level `state` table (buffers, windows, visibility) for one editor +
+results + optional tree layout. There's no multi-instance support.
+
+## Window and buffer rules
+
+- **The editor is the anchor.** A `WinClosed` autocmd on the editor window tears down the whole
+  layout. Closing results or the tree only clears that panel's state.
+- **Panels keep their buffers.** The results and tree buffers use `bufhidden=hide`, so toggling a
+  panel off keeps its content. `UI.display` calls `UI.show_results` to re-open a hidden results
+  window rather than recreating the layout.
+- **Panels are pinned.** `winfixbuf` pins the results and tree windows to their buffers. A
+  `BufEnter` guard sends any other buffer that lands there back to the editor window.
+- **Buffer ownership.** On `UI.close()`, buffers abcql created (`editor_buf_owned`) are deleted.
+  Your own buffers are left alone.
+- **Circular dependency.** `abcql.ui.tree` and `abcql.ui` depend on each other. The cycle is broken
+  with `Tree.set_display_fn(...)` and `Tree.set_redraw_fn(...)`, registered from `UI.open`.
+
+## Context in winbars, not notifications
+
+- **Editor winbar**: the attached datasource (`Database.winbar_text`), re-applied on `BufWinEnter`
+  because `winbar` is window-local. With a persistent session it also shows the session segment.
+- **Results winbar**: the Result / Output tabs, datasource / db, the status glyph, and the row count,
+  filters and duration, or the running timer.
+
+## Results rendering
+
+```mermaid
+flowchart LR
+  resp["QueryResult<br/>(state.current_results,<br/>never modified)"] --> view["ui.view<br/>sort + filters<br/>→ row indices"]
+  view --> render["render()<br/>widths, lines,<br/>extmark highlights"]
+  render --> buf["results_buf"]
+  render --> st["state.current_widths<br/>state.table_top_line<br/>state.visible_rows"]
+  st --> keys["K · yc/yr/yC · Tab · gf<br/>map cursor → cell"]
+```
+
+- `state.current_results` stays exactly what the server returned. `state.current_view`
+  (single-column sort + AND-ed filters) is reset on every `UI.display`.
+- `UI.refresh_view` re-renders after `s` / `=` / `!` / `f` / `F` / `X`, keeping the cursor column.
+- Column widths come from all loaded rows, with the `▲` / `▼` indicator counted in the header.
+- **Cell-level features** derive byte offsets from `state.current_widths` and
+  `state.table_top_line`, and map a line to a row through `state.visible_rows`. Anything that
+  changes the table rendering must keep these in sync.
+- Export goes through `UI.get_visible_results()` (the view's rows), not
+  `UI.get_current_results()`.
+
+## Tabs
+
+The results window shows one of two buffers: `results_buf` (Result) or `output_buf` (Output: the
+SQL as sent, `display_opts.sent_query`, plus where and when it ran and the outcome, rendered by
+`render_output`). `show_results_tab` swaps them, lifting `winfixbuf` for the swap. The query is
+never drawn above the table.
+
+## Keymaps
+
+Results-buffer keys are declared once in `RESULTS_KEYMAPS` (`{ keys, action, description }`
+groups), which both binds them and builds the `g?` legend. The tree's keys are declared the same
+way in `TREE_KEYMAPS`. Add a key there, not with a separate `vim.keymap.set`.
+
+## Tree
+
+- Renders to `lines, highlights` and keeps its node cache across redraws. The root node is never
+  rendered, so line 1 is the first datasource.
+- `R` (`Tree.reload_node`) drops a subtree and fetches it again. `Tree.reset()` drops everything
+  and is called from `:AbcqlDatasourceReload`.
+- `K` (`Tree.describe`) fetches through `Adapter:schema`, not the language server, and renders
+  `Tree.table_markdown` / `column_markdown`, which mirror the Go hover's `tableMarkdown` /
+  `columnMarkdown`. Keep them in step.
+- It listens for `User AbcqlDatasourceAttached` to mark the active datasource.

@@ -5,7 +5,10 @@
 `abcql.nvim` is a modern, DataGrip and DBeaver inspired database client built entirely for Neovim.  
 Run SQL queries, explore schemas, inspect results, and manage connections — all from your favorite editor.
 
-![Overview](./docs/abcql-overview.png)
+![Overview](./abcql-overview.png)
+
+Full user and developer documentation (guides, reference, architecture, processes) lives in
+[`docs/`](docs/): run `make docs-dev` to browse it locally.
 
 ---
 
