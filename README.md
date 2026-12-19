@@ -689,7 +689,9 @@ Counting never queries the database. A table's keys and indexes sit in one `keys
 under its columns (`1 · 2`: keys · indexes).
 
 A datasource's line uses its `highlight` color, `●` marks the one attached to the editor buffer
-(`○` the others) and a readonly one gets an `RO` badge. Views get their own icon (`~` with ASCII icons), so they stand apart from tables. Set
+(`○` the others) and a readonly one gets an `RO` badge. Under it, the database the buffer's queries
+run in is marked the same way (accent color, `●` before its count): the DSN's database, or the one a
+persistent session's `USE` switched to. Views get their own icon (`~` with ASCII icons), so they stand apart from tables. Set
 `ui = { icons = false }` if you do not use a Nerd Font.
 
 ### Query History

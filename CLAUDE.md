@@ -567,7 +567,9 @@ run shows; a result without them (history replay, tree browse) is analysed on ex
 `abcql.db.Database.buffer_datasources` maps `bufnr -> Datasource`, so different SQL buffers can be
 attached to different datasources simultaneously; attaching one (`Database.attach_datasource`) also
 starts/restarts that buffer's LSP client, sets its `winbar`, and fires the `User
-AbcqlDatasourceAttached` autocmd (the tree listens to mark the active datasource). Buffers without
+AbcqlDatasourceAttached` autocmd (the tree listens to mark the active datasource; it also marks
+the active database: the session's `state.database`, else the DSN's, redrawn on the `User
+AbcqlSessionChanged` autocmd `abcql.db.session` fires on every state change). Buffers without
 an attachment are resolved lazily by `Database.ensure_datasource` when a query runs: `-- abcql:
 <name>` comment in the first 10 lines → configured `default` → last used datasource (if
 `query.auto_attach`) → `vim.ui.select` prompt.

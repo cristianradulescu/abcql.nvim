@@ -75,6 +75,8 @@ local function refresh_winbar(bufnr)
   if vim.api.nvim_buf_is_valid(bufnr) then
     require("abcql.db").refresh_winbar(bufnr)
   end
+  -- The tree marks the database the session is in
+  vim.api.nvim_exec_autocmds("User", { pattern = "AbcqlSessionChanged", modeline = false, data = { buf = bufnr } })
 end
 
 --- Winbar segment for a session's state: the open transaction, autocommit off, or a database

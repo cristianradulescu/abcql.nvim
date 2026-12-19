@@ -34,6 +34,9 @@ the database the first time a node is expanded.
 - An expanded node with nothing in it shows `(none)`.
 - A datasource line uses its `highlight` colour. `●` marks the datasource attached to the editor
   buffer (`○` the others), and a readonly one gets an `RO` badge.
+- Under the active datasource, the database the buffer's queries run in is marked too (accent
+  colour, `●` before its count): the DSN's database, or the one a
+  [persistent session](/guide/sessions)'s `USE` switched to.
 - Views have their own icon (`~` with `ui.icons = false`).
 - With MySQL, only the connection's database and the system schemas are listed.
 

@@ -159,12 +159,29 @@ local function loaded_count(node)
   return columns
 end
 
+--- Whether a node is the database the editor buffer's queries run in
+--- @param node TreeNode
+--- @param active { datasource: string?, database: string? }
+--- @return boolean
+local function is_active_database(node, active)
+  return node.type == "database"
+    and active.database ~= nil
+    and node.metadata.datasource_name == active.datasource
+    and node.name == active.database
+end
+
 --- The right-aligned metadata of a node: segments of text and highlight group
 --- @param node TreeNode
+--- @param active_db boolean The node is the active database (● in front of its count)
 --- @return { [1]: string, [2]: string }[]
-local function node_meta(node)
+local function node_meta(node, active_db)
   if node.loading then
     return { { "loading...", "AbcqlTreeMeta" } }
+  end
+  if active_db then
+    local meta = node_meta(node, false)
+    table.insert(meta, 1, { #meta > 0 and "● " or "●", "AbcqlTreeActive" })
+    return meta
   end
   local count = loaded_count(node)
   if node.type == "datasource" then
@@ -206,11 +223,11 @@ end
 --- Format a tree node into a display line: indentation, icon and name on the left, the node's
 --- metadata (counts, types, engine, badges) right-aligned to `width`
 --- @param node TreeNode Node to format
---- @param active_datasource string|nil Name of the datasource attached to the editor buffer
+--- @param active { datasource: string?, database: string? } The editor buffer's datasource and the database its queries run in
 --- @param width number|nil Text width of the window (nil: the metadata follows the name)
 --- @return string line Formatted display line
 --- @return { group: string, col_start: number, col_end: number }[] highlights Byte ranges to highlight
-local function format_node_line(node, active_datasource, width)
+local function format_node_line(node, active, width)
   local ICONS = icons()
   local indent = get_indent(node.level)
   local icon
@@ -231,7 +248,8 @@ local function format_node_line(node, active_datasource, width)
     icon = ICONS.collapsed
   end
 
-  local active = node.type == "datasource" and active_datasource == node.name
+  local active_db = is_active_database(node, active)
+  active = (node.type == "datasource" and active.datasource == node.name) or active_db
   if node.type == "datasource" then
     icon = icon .. " " .. (active and ICONS.active_datasource or ICONS.datasource)
   elseif node.type == "database" then
@@ -258,6 +276,10 @@ local function format_node_line(node, active_datasource, width)
     if active then
       table.insert(highlights, { group = "AbcqlTreeActive", col_start = #indent, col_end = #indent + #icon })
     end
+  elseif active_db then
+    -- The database the queries run in: the DSN's, or the one a session's USE moved to
+    name_group = "AbcqlTreeActive"
+    table.insert(highlights, { group = "AbcqlTreeActive", col_start = #indent, col_end = #indent + #icon })
   elseif node.type == "keys_folder" then
     name_group = "AbcqlTreeType"
   end
@@ -265,7 +287,7 @@ local function format_node_line(node, active_datasource, width)
     table.insert(highlights, { group = name_group, col_start = #prefix, col_end = #line })
   end
 
-  local meta = node_meta(node)
+  local meta = node_meta(node, active_db)
   if #meta > 0 then
     local meta_width = 0
     for _, seg in ipairs(meta) do
@@ -290,7 +312,7 @@ end
 --- Only expanded nodes and their visible children are included in the output; the root
 --- itself has no line, its datasources start at the first one.
 --- @param root TreeNode Root node to render
---- @param opts? { active_datasource: string?, width: number? } width: text width the metadata is right-aligned to
+--- @param opts? { active_datasource: string?, active_database: string?, width: number? } active_database: the database the editor buffer's queries run in (under active_datasource); width: text width the metadata is right-aligned to
 --- @return string[] lines Array of formatted display lines
 --- @return table[] highlights Array of { line (0-indexed), group, col_start, col_end }
 function Tree.render(root, opts)
@@ -305,7 +327,8 @@ function Tree.render(root, opts)
       return
     end
 
-    local line, line_highlights = format_node_line(node, opts.active_datasource, opts.width)
+    local active = { datasource = opts.active_datasource, database = opts.active_database }
+    local line, line_highlights = format_node_line(node, active, opts.width)
     table.insert(lines, line)
     for _, hl in ipairs(line_highlights) do
       hl.line = line_num - 1

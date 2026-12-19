@@ -447,6 +447,46 @@ describe("Tree.render", function()
     }, lines)
   end)
 
+  it("marks the active database of the active datasource", function()
+    require("abcql.config").setup({ ui = { icons = false } })
+    local root = Tree.build_from_registry(registry({ "dev", "prod" }))
+    local function databases(ds)
+      ds.expanded = true
+      ds.children = {
+        {
+          type = "database",
+          name = "employees",
+          level = 1,
+          children = {},
+          metadata = { datasource_name = ds.name },
+        },
+        { type = "database", name = "sys", level = 1, metadata = { datasource_name = ds.name } },
+      }
+    end
+    databases(root.children[1])
+    databases(root.children[2])
+    local lines, highlights = Tree.render(root, { active_datasource = "dev", active_database = "employees" })
+    assert.are.equal("  > # employees ● 0 tables", lines[2])
+    assert.are.equal("  > # sys", lines[3])
+    -- the same name under another datasource is not active
+    assert.are.equal("  > # employees 0 tables", lines[5])
+    local groups = {}
+    for _, hl in ipairs(highlights) do
+      if hl.line == 1 then
+        table.insert(groups, { hl.group, lines[2]:sub(hl.col_start + 1, hl.col_end) })
+      end
+    end
+    assert.are.same({
+      { "AbcqlTreeIcon", "> #" },
+      { "AbcqlTreeActive", "> #" },
+      { "AbcqlTreeActive", "employees" },
+      { "AbcqlTreeActive", "● " },
+      { "AbcqlTreeMeta", "0 tables" },
+    }, groups)
+    -- not loaded yet: the mark alone
+    assert.are.equal("  > # sys ●", Tree.render(root, { active_datasource = "dev", active_database = "sys" })[3])
+  end)
+
   it("right-aligns the metadata to the window width", function()
     require("abcql.config").setup({ ui = { icons = false } })
     local root = Tree.build_from_registry(registry({ "dev" }))

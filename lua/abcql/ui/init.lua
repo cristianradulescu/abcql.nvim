@@ -1045,6 +1045,25 @@ local function active_datasource_name()
   return ds and ds.name or nil
 end
 
+--- The database the editor buffer's queries run in: the one a persistent session's USE moved
+--- to, else the datasource's own
+--- @return string|nil
+local function active_database_name()
+  if not state.editor_buf or not vim.api.nvim_buf_is_valid(state.editor_buf) then
+    return nil
+  end
+  local ds = require("abcql.db").get_active_datasource(state.editor_buf)
+  if not ds then
+    return nil
+  end
+  local session = require("abcql.db.session").state(state.editor_buf)
+  if session and type(session.database) == "string" and session.database ~= "" then
+    return session.database
+  end
+  local db = ds.adapter and ds.adapter.config and ds.adapter.config.database
+  return (type(db) == "string" and db ~= "") and db or nil
+end
+
 --- Refresh the datasource tree display
 --- Preserves tree state (expanded nodes and loaded children) across refreshes
 --- Only builds a new tree from registry if no tree exists yet
@@ -1069,7 +1088,11 @@ function UI.refresh_tree()
     local info = vim.fn.getwininfo(win)[1]
     width = vim.api.nvim_win_get_width(win) - (info and info.textoff or 0)
   end
-  local lines, highlights = Tree.render(root, { active_datasource = active_datasource_name(), width = width })
+  local lines, highlights = Tree.render(root, {
+    active_datasource = active_datasource_name(),
+    active_database = active_database_name(),
+    width = width,
+  })
 
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -1497,7 +1520,8 @@ function UI.open(opts)
   -- Keep the tree's "active datasource" marker in sync with the editor buffer
   vim.api.nvim_create_autocmd("User", {
     group = AUGROUP,
-    pattern = "AbcqlDatasourceAttached",
+    -- a session's USE changes the active database
+    pattern = { "AbcqlDatasourceAttached", "AbcqlSessionChanged" },
     callback = function()
       UI.refresh_tree()
     end,

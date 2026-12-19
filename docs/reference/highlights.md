@@ -61,4 +61,4 @@ vim.api.nvim_set_hl(0, "AbcqlNull", { fg = "#7f849c", italic = true })
 | `AbcqlTreeType` | `Comment` | `(none)` under an empty node, the `keys & indexes` label |
 | `AbcqlTreeMeta` | `Comment` | The right-aligned metadata column: counts, column types, `view`, engine |
 | `AbcqlTreeReadonly` | derived | `RO` badge: `AbcqlReadonly`'s colour as background |
-| `AbcqlTreeActive` | `Function` | The datasource attached to the editor buffer |
+| `AbcqlTreeActive` | `Function` | The datasource attached to the editor buffer, and the database its queries run in |

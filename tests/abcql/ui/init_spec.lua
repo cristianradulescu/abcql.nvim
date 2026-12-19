@@ -771,6 +771,42 @@ describe("UI", function()
     end)
   end)
 
+  describe("active database in the tree", function()
+    it("marks the datasource's database, then the one a session moved to", function()
+      require("abcql.config").ui.icons = false
+      UI.open()
+      local Database = require("abcql.db")
+      local editor_buf = UI.get_editor_buf()
+      Database.buffer_datasources[editor_buf] = Database.connectionRegistry:get_datasource("dev")
+      UI.toggle_tree()
+      local root = require("abcql.ui.tree").get_root()
+      local dev = root.children[1]
+      dev.expanded = true
+      dev.children = {
+        { type = "database", name = "shop", level = 1, metadata = { datasource_name = "dev" } },
+        { type = "database", name = "sys", level = 1, metadata = { datasource_name = "dev" } },
+      }
+      UI.refresh_tree()
+      local function tree_lines()
+        return vim.api.nvim_buf_get_lines(vim.fn.bufnr("[abcql] Data Sources"), 0, -1, false)
+      end
+      assert.is_not_nil(tree_lines()[2]:find("shop%s+●$"))
+      assert.is_nil(tree_lines()[3]:find("●", 1, true))
+
+      local Sessions = require("abcql.db.session")
+      local original_state = Sessions.state
+      Sessions.state = function()
+        return { database = "sys" }
+      end
+      vim.api.nvim_exec_autocmds("User", { pattern = "AbcqlSessionChanged", modeline = false })
+      local lines = tree_lines()
+      Sessions.state = original_state
+      Database.buffer_datasources[editor_buf] = nil
+      assert.is_nil(lines[2]:find("●", 1, true))
+      assert.is_not_nil(lines[3]:find("sys%s+●$"))
+    end)
+  end)
+
   describe("close", function()
     it("keeps a pre-existing editor buffer and removes the panels", function()
       local buf = sql_buffer()

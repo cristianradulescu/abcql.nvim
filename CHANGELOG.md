@@ -37,7 +37,9 @@ breaking change.
 - The datasource tree right-aligns its metadata in one dim column (`AbcqlTreeMeta`): counts
   (`9 tables`), column types, `view`, and the datasource's engine. `●` marks the active datasource
   (`○` the others) instead of `(active)`, and a readonly datasource gets an `RO` badge
-  (`AbcqlTreeReadonly`) instead of `[readonly]`. A table's Constraints and Indexes folders are
+  (`AbcqlTreeReadonly`) instead of `[readonly]`. Under it, the database its queries run in (the
+  DSN's, or the one a persistent session's `USE` moved to) is marked too: its name in
+  `AbcqlTreeActive` and `●` in front of its count. A table's Constraints and Indexes folders are
   folded into one `keys & indexes` node (`1 · 2`: keys · indexes).
 - The session's winbar segment moved to the right of the editor winbar: `● TX open · 3 rows
   modified` (was `TX ● 3 rows`), then `session #<connection id>`.

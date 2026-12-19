@@ -89,4 +89,6 @@ way in `TREE_KEYMAPS`. Add a key there, not with a separate `vim.keymap.set`.
 - `K` (`Tree.describe`) fetches through `Adapter:schema`, not the language server, and renders
   `Tree.table_markdown` / `column_markdown`, which mirror the Go hover's `tableMarkdown` /
   `columnMarkdown`. Keep them in step.
-- It listens for `User AbcqlDatasourceAttached` to mark the active datasource.
+- It listens for `User AbcqlDatasourceAttached` to mark the active datasource, and for
+  `User AbcqlSessionChanged` (fired by `abcql.db.session` whenever a session's state changes) to
+  move the active-database mark after a `USE`.
