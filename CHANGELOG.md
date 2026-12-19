@@ -9,6 +9,8 @@ breaking change.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-20
+
 ### Added
 
 - `ui.table_style`: `"minimal"` (new default) draws results with a single header rule, no box
@@ -268,7 +270,8 @@ parser.
   same version as the plugin, the optional dependencies, the datasource config and keyring secrets.
 - `require("abcql").version` and `make version` report the release version.
 
-[Unreleased]: https://github.com/cristianradulescu/abcql.nvim/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/cristianradulescu/abcql.nvim/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/cristianradulescu/abcql.nvim/releases/tag/v2.2.0
 [2.1.0]: https://github.com/cristianradulescu/abcql.nvim/releases/tag/v2.1.0
 [2.0.0]: https://github.com/cristianradulescu/abcql.nvim/releases/tag/v2.0.0
 [1.0.0]: https://github.com/cristianradulescu/abcql.nvim/releases/tag/v1.0.0
