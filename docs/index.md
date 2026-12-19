@@ -39,7 +39,7 @@ features:
 
 <div style="margin-top: 3rem">
 
-![abcql.nvim overview](../abcql-overview.png)
+![abcql.nvim overview](/abcql-overview.png)
 
 </div>
 

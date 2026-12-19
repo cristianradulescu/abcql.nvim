@@ -114,6 +114,9 @@ export default withMermaid(
     vite: {
       // mermaid is one large client chunk; that is expected
       build: { chunkSizeWarningLimit: 4000 },
+      // The dev server serves mermaid's ESM chunks as-is, and they import CommonJS packages
+      // (fastdom, ...) that only work once pre-bundled; without this the dev page stays blank.
+      optimizeDeps: { include: ["mermaid"] },
     },
   }),
 );
