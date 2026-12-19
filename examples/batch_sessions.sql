@@ -1,10 +1,12 @@
--- abcql: employees_test_db
+-- abcql: shop_oneshot
 --
 -- Examples for batch runs: a selection holding several statements (or the whole buffer) is sent
 -- to abcql-backend as ONE request and runs on ONE connection, so session state survives from one
 -- statement to the next within that run: transactions, `SET @var`, `USE`, temporary tables.
 -- When the run ends the connection closes, so state never carries over to the next run, and an
--- open transaction is rolled back by the server, never committed.
+-- open transaction is rolled back by the server, never committed. This file uses the
+-- `shop_oneshot` datasource; with a persistent session state does carry over from one run to the
+-- next (see transactions.sql).
 --
 -- How to use: run each block as a selection (`vip` selects one block, they have no blank lines).
 -- Don't run the whole buffer: it would run the setup, the failing examples and the cleanup together.
@@ -28,31 +30,31 @@ SELECT * FROM abcql_batch_demo ORDER BY id;
 -- Session variables
 -- ---------------------------------------------------------------------------------------------
 
--- @emp is still set for the second statement
-SET @emp := 10001;
-SELECT emp_no, first_name, last_name, hire_date FROM employees WHERE emp_no = @emp;
+-- @cust is still set for the second statement
+SET @cust := 42;
+SELECT id, first_name, last_name, city, created_at FROM customers WHERE id = @cust;
 
 -- A variable assigned by one SELECT feeds the next
-SELECT @top := MAX(salary) AS top_salary FROM salaries;
-SELECT s.emp_no, e.first_name, e.last_name, s.salary
-FROM salaries s
-JOIN employees e USING (emp_no)
-WHERE s.salary = @top;
+SELECT @top := MAX(total) AS top_total FROM orders;
+SELECT o.id, c.first_name, c.last_name, o.total
+FROM orders o
+JOIN customers c ON c.id = o.customer_id
+WHERE o.total = @top;
 
 -- ---------------------------------------------------------------------------------------------
 -- Temporary tables
 -- ---------------------------------------------------------------------------------------------
 
 -- The temporary table lives as long as the run's connection, then disappears
-CREATE TEMPORARY TABLE top_earners AS
-  SELECT emp_no, MAX(salary) AS salary FROM salaries GROUP BY emp_no ORDER BY salary DESC LIMIT 10;
-SELECT e.first_name, e.last_name, t.salary
-FROM top_earners t
-JOIN employees e USING (emp_no)
-ORDER BY t.salary DESC;
+CREATE TEMPORARY TABLE top_customers AS
+  SELECT customer_id, SUM(total) AS spent FROM orders GROUP BY customer_id ORDER BY spent DESC LIMIT 10;
+SELECT c.first_name, c.last_name, t.spent
+FROM top_customers t
+JOIN customers c ON c.id = t.customer_id
+ORDER BY t.spent DESC;
 
 -- Run on its own afterwards: fails with "Table ... doesn't exist", because the session is gone
-SELECT * FROM top_earners;
+SELECT * FROM top_customers;
 
 -- ---------------------------------------------------------------------------------------------
 -- USE
@@ -135,8 +137,8 @@ ROLLBACK;
 
 -- Auto-LIMIT is applied per statement: the first SELECT gets `LIMIT n` (one step back in
 -- history), the second keeps the LIMIT you wrote
-SELECT * FROM salaries;
-SELECT * FROM salaries LIMIT 5;
+SELECT * FROM ledger_entries;
+SELECT * FROM ledger_entries LIMIT 5;
 
 -- On a datasource with `readonly = true`, this whole batch is refused because of the UPDATE
 SELECT * FROM abcql_batch_demo;

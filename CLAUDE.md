@@ -38,13 +38,20 @@ below, or manual testing) — run `make build` first; the mocked Lua unit tests 
 The Lua test suite runs via `PlenaryBustedDirectory` against `tests/minimal_init.lua` (auto-clones
 `nvim-lua/plenary.nvim` to `/tmp/plenary.nvim` if missing, or set `PLENARY_DIR`), followed by
 `tests/minimal_test.lua`, a headless smoke test against a real MySQL connection
-(`mysql://dbuser:dbpassword@localhost:33060/employees`, executed through `abcql-backend`) — it needs
+(`mysql://dbuser:dbpassword@localhost:33060/shop`, executed through `abcql-backend`) — it needs
 that server reachable (and the backend built) to pass.
 
-`make test-db-up` starts that server: a `compose.yml` stack (see `docker/README.md`) that loads
-datacharmer/test_db's `employees` database — also a richer schema for manually testing the
-tree/completion/results UI. `make test` doesn't start it; bring it up first. `examples/.abcql.lua`
-(a datasource pointing at that container) and the `examples/*.sql` files are ready for manual
+`make test-db-up` starts that server (a `compose.yml` stack, see `docker/README.md`) and loads the
+generated `shop` database into it (~2M rows: customers, orders, order_items, accounts, a 1M-row
+ledger), granting `dbuser` `PROCESS` for persistent sessions; it is skipped when the stored
+version is current (`make test-db-reset` forces a rebuild). `make test` doesn't start it; bring it
+up first. Both example databases come from `backend/tools/exampledb` (fixed seed, deterministic):
+`make example-db` regenerates the committed SQLite file `examples/showcase.db` (150 tables, 4
+views, the 30-column `wide_everything`; capped at 512 KiB). Its test fails when the committed
+file is stale, so regenerate it after changing the generator or bumping `modernc.org/sqlite`, and
+bump `shopVersion` when the `shop` schema or data changes. `examples/.abcql.lua` (datasources
+`shop` with a persistent session, `shop_oneshot`, and the read-only `showcase`; the SQLite path
+resolves from `examples/` or the repo root) and the `examples/*.sql` files are ready for manual
 testing — see "Trying it Out" in `README.md`.
 
 To run a single spec file directly (keep the `minimal_init` option: without it plenary's child

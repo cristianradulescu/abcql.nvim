@@ -5,8 +5,26 @@
 1. **Go**: `go test ./...` in `backend/` (`make test-backend`).
 2. **Lua specs**: `PlenaryBustedDirectory tests/` with `tests/minimal_init.lua`.
 3. **Live smoke test**: `tests/minimal_test.lua`, headless, against
-   `mysql://dbuser:dbpassword@localhost:33060/employees`. It needs `make test-db-up` and a built
+   `mysql://dbuser:dbpassword@localhost:33060/shop`. It needs `make test-db-up` and a built
    backend.
+
+The Go tests that need a live server run only when `ABCQL_TEST_MYSQL` is set:
+
+```sh
+cd backend && ABCQL_TEST_MYSQL=dbuser:dbpassword@127.0.0.1:33060/shop go test ./...
+```
+
+## Example databases
+
+`backend/tools/exampledb` generates both example databases from a fixed seed, so a rebuild gives
+the same rows:
+
+- `make example-db` writes `examples/showcase.db` (SQLite: 150 tables, 4 views, the 30-column
+  `wide_everything`). The file is committed. Regenerate it after changing the generator; the
+  generator's test fails when the committed file is out of date, or when it grows past 512 KiB.
+- `make test-db-up` loads `shop` into the docker MySQL server (see `docker/README.md`) and grants
+  `dbuser` `PROCESS`, which persistent sessions need. Bump `shopVersion` when you change its schema
+  or data, so existing servers rebuild; `make test-db-reset` rebuilds by hand.
 
 ## Lua specs
 

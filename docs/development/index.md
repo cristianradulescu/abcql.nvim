@@ -21,7 +21,9 @@ make format         # stylua --check .
 make format-fix     # stylua .
 make check          # lint + format
 make test           # go test ./backend/... + the Lua suite + the live MySQL smoke test
-make test-db-up     # start the employees MySQL container
+make example-db     # regenerate examples/showcase.db (SQLite)
+make test-db-up     # start the test MySQL container and load the shop database
+make test-db-reset  # rebuild the shop database
 make test-db-down   # stop it (ARGS=-v to delete the volume)
 make docs-dev       # VitePress dev server for these docs
 make docs-build     # build the static docs into docs/.vitepress/dist

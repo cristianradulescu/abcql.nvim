@@ -1,4 +1,4 @@
--- abcql: employees_test_db
+-- abcql: shop
 --
 -- Queries against the server's built-in schemas (information_schema, performance_schema, mysql, sys).
 -- They show up in the datasource tree and in completion next to the configured database, so no
@@ -12,7 +12,7 @@ SELECT
   ROUND(index_length / 1024 / 1024, 2) AS index_mb,
   ROUND((data_length + index_length) / 1024 / 1024, 2) AS total_mb
 FROM information_schema.tables
-WHERE table_schema = 'employees'
+WHERE table_schema = 'shop'
 ORDER BY data_length + index_length DESC;
 
 -- Size of every database on the server
@@ -26,13 +26,13 @@ ORDER BY SUM(data_length + index_length) DESC;
 -- Columns of a table
 SELECT column_name, column_type, is_nullable, column_key
 FROM information_schema.columns
-WHERE table_schema = 'employees' AND table_name = 'employees'
+WHERE table_schema = 'shop' AND table_name = 'customers'
 ORDER BY ordinal_position;
 
 -- Indexes of the configured database
 SELECT index_name, non_unique, GROUP_CONCAT(column_name ORDER BY seq_in_index) AS columns_
 FROM information_schema.statistics
-WHERE table_schema = 'employees'
+WHERE table_schema = 'shop'
 GROUP BY table_name, index_name, non_unique;
 
 -- Running connections

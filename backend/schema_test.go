@@ -77,8 +77,8 @@ func TestSchemaErrors(t *testing.T) {
 	}
 }
 
-// Live MySQL: ABCQL_TEST_MYSQL=user:password@127.0.0.1:33060/employees (the
-// docker test database, see docker/README.md).
+// Live MySQL: ABCQL_TEST_MYSQL=user:password@127.0.0.1:33060/shop (the docker
+// test database, see docker/README.md).
 func TestSchemaMySQLLive(t *testing.T) {
 	dsn := os.Getenv("ABCQL_TEST_MYSQL")
 	if dsn == "" {
@@ -104,15 +104,15 @@ func TestSchemaMySQLLive(t *testing.T) {
 		t.Fatalf("databases = %v (%d)", resp, code)
 	}
 
-	resp, _ = runSchemaJSON(t, with("columns", map[string]any{"database": db, "table": "salaries"}))
-	if got := fmt.Sprint(resp["result"]); !strings.HasPrefix(got, "[map[name:emp_no qualified:`salaries`.`emp_no` type:int]") {
+	resp, _ = runSchemaJSON(t, with("columns", map[string]any{"database": db, "table": "order_items"}))
+	if got := fmt.Sprint(resp["result"]); !strings.HasPrefix(got, "[map[name:order_id qualified:`order_items`.`order_id` type:int]") {
 		t.Errorf("columns = %v", got)
 	}
-	resp, _ = runSchemaJSON(t, with("constraints", map[string]any{"database": db, "table": "salaries"}))
-	if got := fmt.Sprint(resp["result"]); !strings.Contains(got, "primary_key:[emp_no from_date]") || !strings.Contains(got, "ref_table:employees") {
+	resp, _ = runSchemaJSON(t, with("constraints", map[string]any{"database": db, "table": "order_items"}))
+	if got := fmt.Sprint(resp["result"]); !strings.Contains(got, "primary_key:[order_id line_no]") || !strings.Contains(got, "ref_table:orders") {
 		t.Errorf("constraints = %v", got)
 	}
-	resp, _ = runSchemaJSON(t, with("indexes", map[string]any{"database": db, "table": "salaries"}))
+	resp, _ = runSchemaJSON(t, with("indexes", map[string]any{"database": db, "table": "order_items"}))
 	if got := fmt.Sprint(resp["result"]); !strings.Contains(got, "name:PRIMARY unique:true") {
 		t.Errorf("indexes = %v", got)
 	}
@@ -126,10 +126,10 @@ func TestSchemaMySQLLive(t *testing.T) {
 		t.Errorf("snapshot errors = %v", errs)
 	}
 	cols := snap["columns"].(map[string]any)
-	if _, ok := cols[db+".employees"]; !ok {
-		t.Errorf("snapshot has no %s.employees columns", db)
+	if _, ok := cols[db+".customers"]; !ok {
+		t.Errorf("snapshot has no %s.customers columns", db)
 	}
-	if _, ok := snap["constraints"].(map[string]any)[db+".dept_emp"]; !ok {
-		t.Errorf("snapshot has no %s.dept_emp constraints", db)
+	if _, ok := snap["constraints"].(map[string]any)[db+".order_items"]; !ok {
+		t.Errorf("snapshot has no %s.order_items constraints", db)
 	}
 }

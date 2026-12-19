@@ -389,8 +389,8 @@ func TestIsConnLost(t *testing.T) {
 	}
 }
 
-// Live MySQL: ABCQL_TEST_MYSQL=user:password@127.0.0.1:33060/employees (the
-// user needs PROCESS). Checks what a fake can't: that the probe reflects the
+// Live MySQL: ABCQL_TEST_MYSQL=user:password@127.0.0.1:33060/shop (the user
+// needs PROCESS, which `make test-db-up` grants). Checks what a fake can't: that the probe reflects the
 // server's transaction state and never opens a transaction itself.
 func TestMySQLSessionTransactionState(t *testing.T) {
 	dsn := os.Getenv("ABCQL_TEST_MYSQL")

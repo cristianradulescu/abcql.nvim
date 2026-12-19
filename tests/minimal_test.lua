@@ -2,7 +2,7 @@ vim.opt.runtimepath:append(".")
 
 require("abcql").setup({
   datasources = {
-    test = "mysql://dbuser:dbpassword@localhost:33060/employees",
+    test = "mysql://dbuser:dbpassword@localhost:33060/shop",
   },
 })
 
@@ -18,7 +18,7 @@ print("=== Testing MySQLAdapter:execute_query() ===\n")
 local current_buf = vim.api.nvim_get_current_buf()
 -- Named like a file so the language server's textDocument URIs resolve to it
 vim.api.nvim_buf_set_name(current_buf, vim.fn.tempname() .. ".sql")
-vim.api.nvim_buf_set_lines(current_buf, 0, -1, false, { "SELECT  FROM employees e;", "SELECT * FROM no_such_table;" })
+vim.api.nvim_buf_set_lines(current_buf, 0, -1, false, { "SELECT  FROM customers c;", "SELECT * FROM no_such_table;" })
 local db = require("abcql.db")
 db.activate_datasource(current_buf)
 print("✓ Activated data source for current buffer")
@@ -46,7 +46,7 @@ end)
 -- Test 2: Sync query (no callback)
 print("--- Test 2: Sync Query (no callback) ---")
 local sync_results, sync_err =
-  adapter:execute_query("SELECT last_name FROM employees LIMIT 3", { skip_column_names = false })
+  adapter:execute_query("SELECT last_name FROM customers LIMIT 3", { skip_column_names = false })
 if sync_err then
   print("❌ Sync query failed: " .. sync_err)
 else
@@ -71,7 +71,7 @@ adapter:execute_query(
   end
 )
 
--- Test 4: the language server (abcql-backend lsp) against the employees schema
+-- Test 4: the language server (abcql-backend lsp) against the shop schema
 print("--- Test 4: Language server ---")
 local lsp_failures = 0
 local function check(ok, what)
@@ -109,9 +109,9 @@ local function complete(line, character)
   return labels
 end
 
-check(complete(0, 7)["first_name"], "completes a column of employees")
-vim.api.nvim_buf_set_lines(current_buf, 0, 1, false, { "SELECT * FROM dep" })
-check(complete(0, 17)["departments"], "completes a table")
+check(complete(0, 7)["first_name"], "completes a column of customers")
+vim.api.nvim_buf_set_lines(current_buf, 0, 1, false, { "SELECT * FROM cat" })
+check(complete(0, 17)["categories"], "completes a table")
 
 vim.wait(5000, function()
   return #vim.diagnostic.get(current_buf) > 0

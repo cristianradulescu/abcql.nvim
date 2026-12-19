@@ -12,6 +12,9 @@ require("abcql").setup({ query = { session = "persistent" } })
 datasources = { dev = { dsn = "mysql://...", session = "persistent" } }
 ```
 
+To try it, run `make test-db-up` and open `examples/transactions.sql`. Its `shop` datasource is
+persistent, and the docker user has the `PROCESS` privilege that sessions need (see below).
+
 ## How it behaves
 
 - **One connection per buffer.** Each SQL buffer gets its own `abcql-backend serve` process,

@@ -126,10 +126,11 @@ abcql.nvim/
 │   ├── mysql.go sqlite.go  # engine openers, column kinds
 │   ├── session*.go         # serve
 │   ├── schema.go analyze.go export.go secret.go lsp.go proxy.go
-│   └── internal/           # sqltext, sqlcontext, dialect, lsp, export, keyring
+│   ├── internal/           # sqltext, sqlcontext, dialect, lsp, export, keyring
+│   └── tools/exampledb/    # generator for the example databases
 ├── tests/                  # Lua specs (plenary), mirroring lua/abcql/
-├── examples/               # sample .abcql.lua and SQL files
-├── docker/ compose.yml     # employees sample MySQL database
+├── examples/               # sample .abcql.lua, SQL files and showcase.db (SQLite)
+├── docker/ compose.yml     # test MySQL server for the shop database
 └── docs/                   # this documentation (VitePress)
 ```
 

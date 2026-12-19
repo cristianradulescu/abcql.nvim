@@ -487,17 +487,26 @@ lists all datasource actions:
 
 ### Trying it Out
 
-No database handy? `make test-db-up` spins up a MySQL container preloaded with the
-[employees sample database](https://github.com/datacharmer/test_db) (see `docker/README.md`). Then:
+No database handy? The repository has two example databases:
+
+- `examples/showcase.db`, a small SQLite file that needs no server: 150 tables to scroll through in
+  the tree and a 30-column table for the results panel (`examples/showcase.sql`).
+- `make test-db-up` starts a MySQL container and loads the generated `shop` database into it:
+  50k customers, 200k orders, about 600k order lines and a 1M-row ledger (see `docker/README.md`).
 
 ```sh
-cp examples/.abcql.lua .abcql.lua
-nvim examples/queries.sql
+cd examples
+nvim queries.sql
 ```
 
-Put the cursor on one of the sample queries and press `<leader>Se`. The example config declares
-`employees` as the default datasource (and the file carries a `-- abcql: employees` comment), so
-the datasource attaches itself, the UI opens, and the results appear below the editor.
+Put the cursor on one of the sample queries and press `<leader>Se`. `examples/.abcql.lua` declares
+`shop` as the default datasource (and each file names its datasource in a `-- abcql: <name>`
+comment), so the datasource attaches itself, the UI opens, and the results appear below the editor.
+`shop` uses a [persistent session](#persistent-sessions), which `examples/transactions.sql` walks
+through. `shop_oneshot` is the same database with one connection per run
+(`examples/batch_sessions.sql`), and `showcase` is the SQLite file. Both example databases come
+from `backend/tools/exampledb`: `make example-db` regenerates the SQLite file, and
+`make test-db-reset` rebuilds `shop`.
 
 ### Running Queries
 

@@ -1,4 +1,4 @@
-.PHONY: lint lint-backend format format-fix check test test-backend build version test-db-up test-db-down test-db-logs docs-install docs-dev docs-build
+.PHONY: lint lint-backend format format-fix check test test-backend build version example-db test-db-up test-db-down test-db-reset test-db-logs docs-install docs-dev docs-build
 
 # The release version lives in lua/abcql/version.lua; `build` stamps it into abcql-backend.
 VERSION := $(shell sed -n 's/^return "\(.*\)"$$/\1/p' lua/abcql/version.lua)
@@ -41,17 +41,32 @@ test-backend:
 	@echo "Running backend (Go) tests..."
 	@cd backend && go test ./...
 
+# The examples' databases come from backend/tools/exampledb (fixed seed, so reruns are identical).
+MYSQL_PORT ?= 33060
+MYSQL_ROOT_PASSWORD ?= rootpassword
+MYSQL_USER ?= dbuser
+EXAMPLEDB_MYSQL = cd backend && go run ./tools/exampledb mysql -port $(MYSQL_PORT) -password $(MYSQL_ROOT_PASSWORD) -grant $(MYSQL_USER)
+
+example-db:
+	@echo "Generating examples/showcase.db..."
+	@cd backend && go run ./tools/exampledb sqlite ../examples/showcase.db
+
 test-db-up:
-	@echo "Starting MySQL + importing the employees test database (docker/README.md)..."
-	@docker compose up -d
-	@docker compose logs -f employees-loader
+	@echo "Starting MySQL and loading the shop database (docker/README.md)..."
+	@docker compose up -d --wait --remove-orphans
+	@$(EXAMPLEDB_MYSQL)
+
+test-db-reset:
+	@echo "Rebuilding the shop database..."
+	@docker compose up -d --wait --remove-orphans
+	@$(EXAMPLEDB_MYSQL) -force
 
 test-db-down:
-	@echo "Stopping the employees test database (add ARGS=-v to also wipe its data)..."
+	@echo "Stopping the test MySQL server (add ARGS=-v to also wipe its data)..."
 	@docker compose down $(ARGS)
 
 test-db-logs:
-	@docker compose logs -f employees-loader
+	@docker compose logs -f mysql
 
 docs-install:
 	@cd docs && npm install
