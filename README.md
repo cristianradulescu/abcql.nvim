@@ -61,7 +61,7 @@ Requires Neovim >= 0.11.0 and Go >= 1.26 (to build the backend). No other plugin
       },
       ui = {
         results_height = 0.4,   -- fraction of the screen (< 1) or absolute number of lines
-        tree_width = 30,        -- datasource tree width in columns
+        tree_width = 0.3,       -- fraction of the screen (< 1) or absolute number of columns
         icons = true,           -- Nerd Font icons in the tree; false for plain ASCII
         cell_max_width = 50,    -- truncate wider cells (K shows the full value)
         table_style = "minimal", -- "minimal" (header rule only) | "boxed" (borders around every cell)

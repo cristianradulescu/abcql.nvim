@@ -72,7 +72,7 @@ local state = {
 local function ui_config()
   local defaults = {
     results_height = 0.4,
-    tree_width = 30,
+    tree_width = 0.3,
     icons = true,
     cell_max_width = 50,
     table_style = "minimal",
@@ -103,6 +103,17 @@ end
 
 --- Resolve the results window height from config (fraction of the screen or absolute lines)
 --- @return number
+--- Width of the tree panel: `ui.tree_width` as a fraction of the screen (below 1) or in columns
+--- @return number
+local function tree_width()
+  local configured = ui_config().tree_width
+  if type(configured) ~= "number" or configured <= 0 then
+    configured = 0.3
+  end
+  local width = configured < 1 and math.floor(vim.o.columns * configured) or math.floor(configured)
+  return math.max(10, math.min(width, vim.o.columns - 20))
+end
+
 local function results_height()
   local configured = ui_config().results_height
   local total_height = vim.o.lines - vim.o.cmdheight - 2 -- Account for statusline and tabline
@@ -1613,7 +1624,7 @@ local function open_tree_window()
   vim.cmd("vertical rightbelow split")
   state.datasource_tree_win = vim.api.nvim_get_current_win()
   vim.api.nvim_win_set_buf(state.datasource_tree_win, state.datasource_tree_buf)
-  vim.api.nvim_win_set_width(state.datasource_tree_win, ui_config().tree_width)
+  vim.api.nvim_win_set_width(state.datasource_tree_win, tree_width())
   apply_panel_win_options(state.datasource_tree_win)
   vim.wo[state.datasource_tree_win].winfixbuf = true
   vim.wo[state.datasource_tree_win].winfixwidth = true

@@ -609,6 +609,21 @@ describe("UI", function()
   end)
 
   describe("tree navigation", function()
+    it("sizes the tree as a fraction of the screen, or in columns", function()
+      vim.o.columns = 200
+      UI.open()
+      UI.toggle_tree()
+      local function width()
+        return vim.api.nvim_win_get_width(vim.fn.bufwinid(vim.fn.bufnr("[abcql] Data Sources")))
+      end
+      assert.are.equal(60, width()) -- default 0.3
+      UI.toggle_tree()
+      require("abcql.config").ui.tree_width = 45
+      UI.toggle_tree()
+      assert.are.equal(45, width())
+      vim.o.columns = 80
+    end)
+
     it("expands with l and collapses or climbs with h", function()
       UI.open()
       UI.toggle_tree()

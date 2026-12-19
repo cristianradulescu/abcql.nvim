@@ -32,6 +32,8 @@ breaking change.
 
 ### Changed
 
+- `ui.tree_width` accepts a fraction of the screen width (below 1), like `ui.results_height`, and
+  defaults to `0.3` (was 30 columns). A value of 1 or more is still a number of columns.
 - The datasource tree right-aligns its metadata in one dim column (`AbcqlTreeMeta`): counts
   (`9 tables`), column types, `view`, and the datasource's engine. `●` marks the active datasource
   (`○` the others) instead of `(active)`, and a readonly datasource gets an `RO` badge

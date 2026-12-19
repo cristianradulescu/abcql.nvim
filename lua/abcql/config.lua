@@ -4,7 +4,7 @@ local loader = require("abcql.config.loader")
 
 ---@class abcql.Config.UI
 ---@field results_height number Results panel height: a fraction of the screen (0 < n < 1) or an absolute line count
----@field tree_width number Datasource tree width in columns
+---@field tree_width number Datasource tree width: a fraction of the screen (0 < n < 1) or an absolute column count
 ---@field icons boolean Use Nerd Font icons in the tree (false falls back to plain ASCII)
 ---@field cell_max_width number Maximum rendered width of a results cell before truncation
 ---@field table_style "minimal"|"boxed" Results table: header rule only, or box-drawn borders around every cell
@@ -48,7 +48,7 @@ local defaults = {
   },
   ui = {
     results_height = 0.4,
-    tree_width = 30,
+    tree_width = 0.3,
     icons = true,
     cell_max_width = 50,
     table_style = "minimal",

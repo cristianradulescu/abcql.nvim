@@ -12,7 +12,7 @@ require("abcql").setup({
   },
   ui = {
     results_height = 0.4,    -- fraction of the screen (< 1) or a number of lines
-    tree_width = 30,         -- datasource tree width in columns
+    tree_width = 0.3,        -- fraction of the screen (< 1) or a number of columns
     icons = true,            -- Nerd Font icons in the tree; false for plain ASCII
     cell_max_width = 50,     -- cut wider cells (K shows the full value)
     table_style = "minimal", -- "minimal" (header rule only) | "boxed" (borders around every cell)
@@ -51,7 +51,7 @@ require("abcql").setup({
 | Option | Default | Description |
 |---|---|---|
 | `results_height` | `0.4` | Results panel height: a fraction of the screen when below 1, otherwise lines |
-| `tree_width` | `30` | Tree panel width in columns |
+| `tree_width` | `0.3` | Tree panel width: a fraction of the screen when below 1, otherwise columns |
 | `icons` | `true` | Nerd Font icons in the tree |
 | `cell_max_width` | `50` | Maximum column width in the results table |
 | `table_style` | `"minimal"` | `"minimal"` or `"boxed"` |
