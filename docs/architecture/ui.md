@@ -33,9 +33,13 @@ results + optional tree layout. There's no multi-instance support.
 ## Context in winbars, not notifications
 
 - **Editor winbar**: the attached datasource (`Database.winbar_text`), re-applied on `BufWinEnter`
-  because `winbar` is window-local. With a persistent session it also shows the session segment.
-- **Results winbar**: the Result / Output tabs, datasource / db, the status glyph, and the row count,
-  filters and duration, or the running timer.
+  because `winbar` is window-local. With a persistent session it also shows the session segment,
+  right-aligned.
+- **Results winbar**: the Result / Output tabs and chips (status, one per filter, the sort), then
+  datasource / db, `auto LIMIT` and duration on the right. `build_results_winbar` takes an
+  `abcql.ui.ResultsBar` and the window width and drops the datasource, then the duration, to fit;
+  `state.winbar_args` keeps its inputs so a tab switch or `WinResized` rebuilds it. Text inside a
+  chip uses `highlights.chip_group(group)`, a copy of the group on `AbcqlChip`'s background.
 
 ## Results rendering
 
@@ -51,7 +55,11 @@ flowchart LR
 - `state.current_results` stays exactly what the server returned. `state.current_view`
   (single-column sort + AND-ed filters) is reset on every `UI.display`.
 - `UI.refresh_view` re-renders after `s` / `=` / `!` / `f` / `F` / `X`, keeping the cursor column.
-- Column widths come from all loaded rows, with the `▲` / `▼` indicator counted in the header.
+- Column widths come from all loaded rows, with the `▲` / `▼` and `≈ ` marks counted in the
+  header, and the column type names.
+- The type row and the "rows hidden by the filter" hint are virtual lines (extmarks in the
+  highlights namespace), not buffer lines, so they don't move `state.table_top_line` or the data
+  rows.
 - **Cell-level features** derive byte offsets from `state.current_widths` and
   `state.table_top_line`, and map a line to a row through `state.visible_rows`. Anything that
   changes the table rendering must keep these in sync.
@@ -73,7 +81,9 @@ way in `TREE_KEYMAPS`. Add a key there, not with a separate `vim.keymap.set`.
 
 ## Tree
 
-- Renders to `lines, highlights` and keeps its node cache across redraws. The root node is never
+- Renders to `lines, highlights` and keeps its node cache across redraws. Metadata (counts, types,
+  engine, badges) is right-aligned to the window's text width, which `UI.refresh_tree` passes in;
+  `WinResized` re-renders. The root node is never
   rendered, so line 1 is the first datasource.
 - `R` (`Tree.reload_node`) drops a subtree and fetches it again. `Tree.reset()` drops everything
   and is called from `:AbcqlDatasourceReload`.

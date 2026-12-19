@@ -48,6 +48,7 @@ Response for one statement:
 |---|---|
 | `query_type` | `select` or `write` |
 | `headers` | Column names |
+| `column_types` | Select only: each column's database type in lower case (`"int"`, `"varchar"`; `""` when unknown) |
 | `rows` | `[[string]]`. A SQL NULL cell holds the text `"NULL"` |
 | `nulls` | `[[row, col]]`, 0-based, for every SQL NULL cell. This is what tells NULL from the text `'NULL'` |
 | `row_count`, `affected_rows`, `matched_rows`, `changed_rows`, `warnings` | |

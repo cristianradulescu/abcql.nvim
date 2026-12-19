@@ -27,12 +27,12 @@ datasources = { dev = { dsn = "mysql://...", session = "persistent" } }
 
 ## Winbar
 
-The editor's winbar shows the session state:
+The right of the editor's winbar shows the session state:
 
 | Segment | Meaning |
 |---|---|
-| `session` | A session is open |
-| `TX ● 3 rows` (red) | A transaction is open and has modified 3 rows. `, N locked` is added when rows are locked |
+| `session #4812` | A session is open, with its server connection id |
+| `● TX open · 3 rows modified` (red) | A transaction is open and has modified 3 rows. `, N locked` is added when rows are locked |
 | `autocommit off` | After `SET autocommit = 0` |
 | a database name | `USE` moved the session away from the datasource's database |
 

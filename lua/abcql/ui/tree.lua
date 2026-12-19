@@ -1,5 +1,5 @@
 ---@class TreeNode
----@field type "title"|"datasource"|"database"|"table"|"column"|"constraints_folder"|"constraint"|"indexes_folder"|"index"
+---@field type "title"|"datasource"|"database"|"table"|"column"|"keys_folder"|"constraints_folder"|"constraint"|"indexes_folder"|"index"
 ---@field name string Display name of the node
 ---@field level number Indentation level (0 for datasource, 1 for database, etc.)
 ---@field expanded boolean Whether the node is currently expanded
@@ -44,7 +44,8 @@ local NERD_ICONS = {
   expanded = "󰅀",
   collapsed = "󰅂",
   leaf = "•",
-  datasource = "󰒍",
+  datasource = "○",
+  active_datasource = "●",
   database = "󰆼",
   table = "󰓫",
   view = "󰈈",
@@ -54,13 +55,15 @@ local NERD_ICONS = {
   foreign_key = "󰿡",
   indexes = "󰗅",
   index = "󰗅",
+  keys = "󰌆",
 }
 
 local ASCII_ICONS = {
   expanded = "v",
   collapsed = ">",
   leaf = "-",
-  datasource = "@",
+  datasource = "o",
+  active_datasource = "*",
   database = "#",
   table = "=",
   view = "~",
@@ -70,6 +73,7 @@ local ASCII_ICONS = {
   foreign_key = "FK",
   indexes = "*",
   index = "*",
+  keys = "!",
 }
 
 --- Icon set according to `ui.icons`
@@ -83,7 +87,7 @@ local function icons()
 end
 
 --- Create a new tree node
---- @param type "title"|"datasource"|"database"|"table"|"column"|"constraints_folder"|"constraint"|"indexes_folder"|"index" Node type
+--- @param type "title"|"datasource"|"database"|"table"|"column"|"keys_folder"|"constraints_folder"|"constraint"|"indexes_folder"|"index" Node type
 --- @param name string Display name
 --- @param level number Indentation level (0 = datasource, 1 = database, 2 = table, 3 = column)
 --- @param metadata table Additional node context
@@ -155,12 +159,58 @@ local function loaded_count(node)
   return columns
 end
 
---- Format a tree node into a display line with icon and indentation
+--- The right-aligned metadata of a node: segments of text and highlight group
+--- @param node TreeNode
+--- @return { [1]: string, [2]: string }[]
+local function node_meta(node)
+  if node.loading then
+    return { { "loading...", "AbcqlTreeMeta" } }
+  end
+  local count = loaded_count(node)
+  if node.type == "datasource" then
+    local datasource = node.metadata.datasource or {}
+    local meta = {}
+    local engine = datasource.adapter and datasource.adapter.ENGINE
+    if engine then
+      table.insert(meta, { engine, "AbcqlTreeMeta" })
+    end
+    if datasource.readonly then
+      if #meta > 0 then
+        table.insert(meta, { " ", "AbcqlTreeMeta" })
+      end
+      table.insert(meta, { " RO ", "AbcqlTreeReadonly" })
+    end
+    return meta
+  elseif node.type == "database" and count then
+    return { { count == 1 and "1 table" or (count .. " tables"), "AbcqlTreeMeta" } }
+  elseif node.type == "table" and node.metadata.table_type == "view" then
+    return { { "view", "AbcqlTreeMeta" } }
+  elseif node.type == "column" and node.metadata.column_type then
+    return { { node.metadata.column_type, "AbcqlTreeMeta" } }
+  elseif node.type == "keys_folder" and node.children then
+    local keys, indexes = 0, 0
+    for _, child in ipairs(node.children) do
+      if child.type == "index" then
+        indexes = indexes + 1
+      else
+        keys = keys + 1
+      end
+    end
+    return { { keys .. " · " .. indexes, "AbcqlTreeMeta" } }
+  elseif count then
+    return { { tostring(count), "AbcqlTreeMeta" } }
+  end
+  return {}
+end
+
+--- Format a tree node into a display line: indentation, icon and name on the left, the node's
+--- metadata (counts, types, engine, badges) right-aligned to `width`
 --- @param node TreeNode Node to format
 --- @param active_datasource string|nil Name of the datasource attached to the editor buffer
+--- @param width number|nil Text width of the window (nil: the metadata follows the name)
 --- @return string line Formatted display line
 --- @return { group: string, col_start: number, col_end: number }[] highlights Byte ranges to highlight
-local function format_node_line(node, active_datasource)
+local function format_node_line(node, active_datasource, width)
   local ICONS = icons()
   local indent = get_indent(node.level)
   local icon
@@ -181,61 +231,56 @@ local function format_node_line(node, active_datasource)
     icon = ICONS.collapsed
   end
 
+  local active = node.type == "datasource" and active_datasource == node.name
   if node.type == "datasource" then
-    icon = icon .. " " .. ICONS.datasource
+    icon = icon .. " " .. (active and ICONS.active_datasource or ICONS.datasource)
   elseif node.type == "database" then
     icon = icon .. " " .. ICONS.database
   elseif node.type == "table" then
     icon = icon .. " " .. (node.metadata.table_type == "view" and ICONS.view or ICONS.table)
+  elseif node.type == "keys_folder" then
+    icon = icon .. " " .. ICONS.keys
   elseif node.type == "constraints_folder" then
     icon = icon .. " " .. ICONS.constraints
   elseif node.type == "indexes_folder" then
     icon = icon .. " " .. ICONS.indexes
   end
 
-  local display_name = node.name
-  local type_suffix = nil
-  if node.type == "column" and node.metadata.column_type then
-    type_suffix = " (" .. node.metadata.column_type .. ")"
-  end
-
   local highlights = {}
   local prefix = indent .. icon .. " "
   table.insert(highlights, { group = "AbcqlTreeIcon", col_start = #indent, col_end = #indent + #icon })
-  local line = prefix .. display_name
+  local line = prefix .. node.name
+  local name_group
   if node.type == "datasource" then
-    -- Same marks as the editor's winbar: the datasource's own color, and [readonly]
+    -- Same marks as the editor's winbar: the datasource's own color; ● marks the active one
     local datasource = node.metadata.datasource or {}
-    local active = active_datasource == node.name
-    local name_group = datasource.highlight or (active and "AbcqlTreeActive") or nil
-    if name_group then
-      table.insert(highlights, { group = name_group, col_start = #prefix, col_end = #line })
+    name_group = datasource.highlight or (active and "AbcqlTreeActive") or nil
+    if active then
+      table.insert(highlights, { group = "AbcqlTreeActive", col_start = #indent, col_end = #indent + #icon })
     end
-    local marks = {
-      { active, " (active)", "AbcqlTreeActive" },
-      { datasource.readonly, " [readonly]", "AbcqlReadonly" },
-    }
-    for _, mark in ipairs(marks) do
-      if mark[1] then
-        table.insert(highlights, { group = mark[3], col_start = #line, col_end = #line + #mark[2] })
-        line = line .. mark[2]
-      end
+  elseif node.type == "keys_folder" then
+    name_group = "AbcqlTreeType"
+  end
+  if name_group then
+    table.insert(highlights, { group = name_group, col_start = #prefix, col_end = #line })
+  end
+
+  local meta = node_meta(node)
+  if #meta > 0 then
+    local meta_width = 0
+    for _, seg in ipairs(meta) do
+      meta_width = meta_width + vim.fn.strdisplaywidth(seg[1])
     end
-  end
-  if type_suffix then
-    table.insert(highlights, { group = "AbcqlTreeType", col_start = #line, col_end = #line + #type_suffix })
-    line = line .. type_suffix
-  end
-  local count = loaded_count(node)
-  if count then
-    local suffix = " (" .. count .. ")"
-    table.insert(highlights, { group = "AbcqlTreeType", col_start = #line, col_end = #line + #suffix })
-    line = line .. suffix
-  end
-  if node.loading then
-    local loading = " loading..."
-    table.insert(highlights, { group = "AbcqlTreeType", col_start = #line, col_end = #line + #loading })
-    line = line .. loading
+    -- One space at least; right-aligned with a one-column margin when the window is wide enough
+    local gap = 1
+    if width then
+      gap = math.max(1, width - 1 - vim.fn.strdisplaywidth(line) - meta_width)
+    end
+    line = line .. string.rep(" ", gap)
+    for _, seg in ipairs(meta) do
+      table.insert(highlights, { group = seg[2], col_start = #line, col_end = #line + #seg[1] })
+      line = line .. seg[1]
+    end
   end
 
   return line, highlights
@@ -245,7 +290,7 @@ end
 --- Only expanded nodes and their visible children are included in the output; the root
 --- itself has no line, its datasources start at the first one.
 --- @param root TreeNode Root node to render
---- @param opts? { active_datasource: string? }
+--- @param opts? { active_datasource: string?, width: number? } width: text width the metadata is right-aligned to
 --- @return string[] lines Array of formatted display lines
 --- @return table[] highlights Array of { line (0-indexed), group, col_start, col_end }
 function Tree.render(root, opts)
@@ -260,7 +305,7 @@ function Tree.render(root, opts)
       return
     end
 
-    local line, line_highlights = format_node_line(node, opts.active_datasource)
+    local line, line_highlights = format_node_line(node, opts.active_datasource, opts.width)
     table.insert(lines, line)
     for _, hl in ipairs(line_highlights) do
       hl.line = line_num - 1
@@ -515,6 +560,7 @@ function Tree.toggle_node(node, callback)
     datasource = Tree.load_databases,
     database = Tree.load_tables,
     table = Tree.load_columns,
+    keys_folder = Tree.load_keys,
     constraints_folder = Tree.load_constraints,
     indexes_folder = Tree.load_indexes,
   })[node.type]
@@ -661,25 +707,39 @@ function Tree.load_columns(table_node, callback)
       table.insert(table_node.children, col_node)
     end
 
-    -- Add Constraints folder node at the end
-    local constraints_node = create_node("constraints_folder", "Constraints", table_node.level + 1, {
+    -- Keys (primary, foreign) and indexes, under one folder after the columns
+    local keys_node = create_node("keys_folder", "keys & indexes", table_node.level + 1, {
       datasource_name = table_node.metadata.datasource_name,
       datasource = datasource,
       database_name = database_name,
       table_name = table_name,
     })
-    table.insert(table_node.children, constraints_node)
-
-    -- Add Indexes folder node at the end
-    local indexes_node = create_node("indexes_folder", "Indexes", table_node.level + 1, {
-      datasource_name = table_node.metadata.datasource_name,
-      datasource = datasource,
-      database_name = database_name,
-      table_name = table_name,
-    })
-    table.insert(table_node.children, indexes_node)
+    table.insert(table_node.children, keys_node)
 
     callback(true)
+  end)
+end
+
+--- Asynchronously load a "keys & indexes" folder: the table's primary and foreign keys, then
+--- its indexes
+--- @param keys_node TreeNode
+--- @param callback fun(success: boolean)
+function Tree.load_keys(keys_node, callback)
+  local constraints = { level = keys_node.level, metadata = keys_node.metadata }
+  local indexes = { level = keys_node.level, metadata = keys_node.metadata }
+  Tree.load_constraints(constraints, function(ok)
+    if not ok then
+      callback(false)
+      return
+    end
+    Tree.load_indexes(indexes, function(ok_indexes)
+      if not ok_indexes then
+        callback(false)
+        return
+      end
+      keys_node.children = vim.list_extend(constraints.children or {}, indexes.children or {})
+      callback(true)
+    end)
   end)
 end
 

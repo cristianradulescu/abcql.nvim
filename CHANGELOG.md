@@ -21,14 +21,32 @@ breaking change.
   false` turns it off.
 - Dates and datetimes in results have their own highlight group, `AbcqlDate` (links to `Type`).
 - The results winbar shows a ✓ / ✗ / ● status glyph for success, error and a running query.
+- Results winbar chips (`AbcqlChip` background): a status chip (glyph and row count, `12/1,000`
+  when a filter hides rows), one chip per filter (`≈ name = 'a'`, `≈ name ~ 'text'`) and one for
+  the sort (`▲ total`). On the right: the datasource, `auto LIMIT`, the duration. In a narrow
+  window the datasource is dropped first, then the duration; the chips stay.
+- The results header marks the sorted column (`AbcqlHeaderSorted`, with ▲/▼) and puts `≈` in front
+  of each filtered one (`AbcqlFilterMark`).
+- A type row under the results header shows each column's database type (`AbcqlColumnType`);
+  `ui.column_types = false` turns it off. `abcql-backend` returns the types as `column_types` in
+  every select response.
+- Under a filtered table, a dim line says how many rows the filter hides and which keys undo it
+  (`F` drops the last filter, `X` clears all).
 
 ### Changed
 
+- The datasource tree right-aligns its metadata in one dim column (`AbcqlTreeMeta`): counts
+  (`9 tables`), column types, `view`, and the datasource's engine. `●` marks the active datasource
+  (`○` the others) instead of `(active)`, and a readonly datasource gets an `RO` badge
+  (`AbcqlTreeReadonly`) instead of `[readonly]`. A table's Constraints and Indexes folders are
+  folded into one `keys & indexes` node (`1 · 2`: keys · indexes).
+- The session's winbar segment moved to the right of the editor winbar: `● TX open · 3 rows
+  modified` (was `TX ● 3 rows`), then `session #<connection id>`.
 - Running several statements (the buffer, or a selection) marks every statement that ran, each
   green or red by its outcome, instead of only the last one (or the one that failed).
 - Numeric columns in results are right-aligned.
 - The results summary (row count, filters, sort, duration) moved from the line under the table
-  to the right of the results winbar; the footer line is gone.
+  into the results winbar; the footer line is gone.
 - Results rows are no longer striped: `AbcqlRowOdd` is empty by default (was a link to
   `CursorLine`), so the cursor line shows on every row. To get stripes back, give `AbcqlRowOdd` a
   background (the cursor line is then hidden on those rows); they now stop at the table's edge

@@ -10,7 +10,13 @@
 --- rule that sits under the in-buffer header comes along on the same line.
 local M = {}
 
-M.WINHIGHLIGHT = "NormalFloat:Normal,AbcqlHeader:AbcqlStickyHeader,AbcqlBorder:AbcqlStickyBorder"
+M.WINHIGHLIGHT = table.concat({
+  "NormalFloat:Normal",
+  "AbcqlHeader:AbcqlStickyHeader",
+  "AbcqlBorder:AbcqlStickyBorder",
+  "AbcqlHeaderSorted:AbcqlStickyHeaderSorted",
+  "AbcqlFilterMark:AbcqlStickyFilterMark",
+}, ",")
 
 local float_win = nil
 local float_parent = nil

@@ -437,7 +437,11 @@ describe("Sessions", function()
       local tx =
         Sessions.winbar_text({ in_transaction = true, rows_modified = 3, rows_locked = 5, database = "shop" }, "shop")
       assert.is_truthy(tx:find("AbcqlTransaction", 1, true))
-      assert.is_truthy(tx:find("TX ● 3 rows, 5 locked", 1, true))
+      assert.is_truthy(tx:find("● TX open · 3 rows modified, 5 locked", 1, true))
+      -- right-aligned, with the connection id when the server gave one
+      assert.are.equal("%=", tx:sub(1, 2))
+      local with_id = Sessions.winbar_text({ connection_id = 4812, database = "shop" }, "shop")
+      assert.is_truthy(with_id:find("session #4812", 1, true))
       local off = Sessions.winbar_text({ in_transaction = false, autocommit = false, database = "other" }, "shop")
       assert.is_truthy(off:find("autocommit off", 1, true))
       assert.is_truthy(off:find("→ other", 1, true))

@@ -150,7 +150,7 @@ A datasource written as a table (`{ dsn = ..., ... }`) can carry these flags:
 
 | Flag | Values | Effect |
 |---|---|---|
-| `readonly` | `true` | Refuses INSERT/UPDATE/DELETE/DDL. Shown as `[readonly]` in the winbar and the tree |
+| `readonly` | `true` | Refuses INSERT/UPDATE/DELETE/DDL. Shown as `[readonly]` in the winbar and `RO` in the tree |
 | `confirm` | `"always"`, `"writes"`, `"never"` | Overrides `query.confirm` for this datasource |
 | `highlight` | a highlight group | Colours the datasource name in the winbar and the tree, e.g. `"DiagnosticError"` for production |
 | `auto_limit` | a number, or `false` | Overrides `query.auto_limit` ([Row limits](./results#row-limits)) |

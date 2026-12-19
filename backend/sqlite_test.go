@@ -57,6 +57,10 @@ func TestSQLiteRoundTrip(t *testing.T) {
 	if strings.Join(resp.Headers, ",") != "id,name,data,born,score,expr,text" {
 		t.Errorf("headers = %v", resp.Headers)
 	}
+	// Declared types, lower case; an expression has none
+	if got := strings.Join(resp.ColumnTypes, ","); got != "integer,text,blob,date,real,," {
+		t.Errorf("column_types = %q", got)
+	}
 	for i, row := range want {
 		if strings.Join(resp.Rows[i], "|") != strings.Join(row, "|") {
 			t.Errorf("row %d = %v, want %v", i, resp.Rows[i], row)

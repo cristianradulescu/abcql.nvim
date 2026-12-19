@@ -15,9 +15,16 @@ Running a query, or moving through history, always shows the Result tab.
 
 ## Winbar
 
-The results winbar shows the tabs, the datasource and database, a ✓ / ✗ / ● status glyph, and on
-the right the row count, active filters and sort, and the duration. It ends with a `g? keys`
-reminder. While a query runs it shows a timer instead.
+The results winbar shows the Result / Output tabs, then chips:
+
+- the status chip: ✓ / ✗ / ● and the row count (`✓ 1,000 rows`, or `✓ 12/1,000` when a filter
+  hides rows), `error`, or the running timer;
+- one chip per filter (`≈ name = 'a'`, `≈ name ~ 'text'`, `≈ ~ 'text'` for any column), in the
+  order they were added;
+- the sort (`▲ total`).
+
+On the right: the datasource and database, `auto LIMIT N`, the duration and a `g? keys` reminder.
+When the window is narrow the datasource is dropped first, then the duration; the chips stay.
 
 ## Table display
 
@@ -25,6 +32,9 @@ reminder. While a query runs it shows a timer instead.
   every cell.
 - Rows are numbered in a dim gutter (`ui.row_numbers`). The numbers follow the rows as shown,
   after sorting and filtering.
+- A dim row under the header shows each column's database type (`int`, `varchar`…;
+  `ui.column_types = false` hides it).
+- The header colours the sorted column (with ▲ / ▼) and puts `≈` in front of a filtered one.
 - Numeric columns are right-aligned. Cells wider than `ui.cell_max_width` (50) are cut, and `K`
   shows the full value.
 - Values are coloured by type: numbers, strings, booleans, dates, binary (`0x…`) and NULL each
@@ -52,8 +62,10 @@ reminder. While a query runs it shows a timer instead.
 
 Sorting and filtering work on the **loaded rows** without re-running the query:
 
-- Text filters are case-insensitive substrings. Filters combine with AND and are listed in the
-  winbar (`12 of 1,000 rows • filter: …`).
+- Text filters are case-insensitive substrings. Filters combine with AND, and each is a chip in
+  the winbar (see above).
+- Under a filtered table a dim line says how many rows the filter hides, and that `F` drops the
+  last filter and `X` clears them all.
 - Numeric columns sort as numbers, with NULLs first when ascending.
 - A new result, or moving through history, starts unsorted and unfiltered.
 - Export and the cell keys (`K`, `yc`, `yr`, `yC`) act on what is shown.

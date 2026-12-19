@@ -282,19 +282,74 @@ function View.describe(view, headers)
   return parts
 end
 
---- Header labels with the sort indicator on the sorted column
+--- Glyph in front of a filtered column's name (abcql.ui.highlights.FILTER_MARK)
+View.FILTER_MARK = "≈"
+
+--- Which columns the header marks: the sorted one, and those a filter applies to (a text
+--- filter on any column marks none)
+--- @param view abcql.View|nil
+--- @return abcql.ui.HeaderMarks
+function View.header_marks(view)
+  local marks = { sorted = view and view.sort and view.sort.col or nil, filtered = {} }
+  for _, filter in ipairs(view and view.filters or {}) do
+    if filter.col then
+      marks.filtered[filter.col] = true
+    end
+  end
+  return marks
+end
+
+--- Header labels with the sort indicator on the sorted column and `≈ ` in front of filtered ones
 --- @param headers string[]
 --- @param view abcql.View|nil
 --- @return string[]
 function View.header_labels(headers, view)
   local labels = {}
+  local marks = View.header_marks(view)
   for i, header in ipairs(headers) do
-    labels[i] = tostring(header)
+    labels[i] = (marks.filtered[i] and View.FILTER_MARK .. " " or "") .. tostring(header)
   end
-  if view and view.sort and labels[view.sort.col] then
-    labels[view.sort.col] = labels[view.sort.col] .. View.SORT_INDICATOR[view.sort.dir]
+  if marks.sorted and labels[marks.sorted] then
+    labels[marks.sorted] = labels[marks.sorted] .. View.SORT_INDICATOR[view.sort.dir]
   end
   return labels
+end
+
+--- Short form of a filter for a winbar chip: `col = 'v'`, `col ~ 'text'`, `~ 'text'` (any column)
+--- @param filter abcql.ViewFilter
+--- @param headers string[]
+--- @return string
+function View.chip_text(filter, headers)
+  if filter.kind ~= "text" then
+    return View.describe_filter(filter, headers)
+  end
+  local text = quote(filter.text)
+  if filter.col then
+    return tostring(headers[filter.col] or ("#" .. filter.col)) .. " ~ " .. text
+  end
+  return "~ " .. text
+end
+
+--- Winbar chips for the view: one per filter, in the order they were added, then the sort
+--- @param view abcql.View|nil
+--- @param headers string[]
+--- @return { kind: "filter"|"sort", glyph: string, text: string }[]
+function View.chips(view, headers)
+  local chips = {}
+  if not view then
+    return chips
+  end
+  for _, filter in ipairs(view.filters) do
+    table.insert(chips, { kind = "filter", glyph = View.FILTER_MARK, text = View.chip_text(filter, headers) })
+  end
+  if view.sort then
+    table.insert(chips, {
+      kind = "sort",
+      glyph = vim.trim(View.SORT_INDICATOR[view.sort.dir]),
+      text = tostring(headers[view.sort.col] or ("#" .. view.sort.col)),
+    })
+  end
+  return chips
 end
 
 return View

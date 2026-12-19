@@ -149,4 +149,53 @@ describe("ui.highlights", function()
     assert.equals("AbcqlBorder", covered[0])
     assert.equals("AbcqlBorder", covered[emp + 6])
   end)
+
+  it("draws a group's colour on the chip background, and again after a colorscheme change", function()
+    Highlights.setup()
+    vim.api.nvim_set_hl(0, "AbcqlChip", { bg = "#2f334d" })
+    vim.api.nvim_set_hl(0, "AbcqlSuccess", { fg = "#c3e88d", bold = true })
+    local name = Highlights.chip_group("AbcqlSuccess")
+    assert.equals("AbcqlChipSuccess", name)
+    local hl = vim.api.nvim_get_hl(0, { name = name })
+    assert.equals(0xc3e88d, hl.fg)
+    assert.equals(0x2f334d, hl.bg)
+    assert.is_true(hl.bold)
+    assert.equals("AbcqlChip", Highlights.chip_group(nil))
+    -- derived from the new colours once setup runs again
+    vim.api.nvim_set_hl(0, "AbcqlSuccess", { fg = "#00ff00" })
+    Highlights.setup()
+    Highlights.chip_group("AbcqlSuccess")
+    assert.equals(0x00ff00, vim.api.nvim_get_hl(0, { name = name }).fg)
+  end)
+
+  it("marks the sorted header and the filter glyph of a filtered one", function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    local layout = Format.layouts.minimal
+    local widths = { 6, 6 }
+    local headers = { "≈ name", "id ▲" }
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, {
+      Format.format_row(headers, widths, layout),
+      Format.create_header_rule(widths, layout),
+      Format.format_row({ "a", "1" }, widths, layout),
+    })
+    Highlights.apply_highlights(
+      buf,
+      { headers = headers, rows = { { "a", "1" } } },
+      0,
+      widths,
+      layout,
+      { sorted = 2, filtered = { [1] = true } }
+    )
+    local line = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]
+    local got = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, Highlights.ns, { 0, 0 }, { 0, -1 }, { details = true })) do
+      if m[4].hl_group ~= "AbcqlBorder" then
+        table.insert(got, { m[4].hl_group, line:sub(m[3] + 1, m[4].end_col) })
+      end
+    end
+    assert.are.same(
+      { { "AbcqlFilterMark", "≈" }, { "AbcqlHeader", " name" }, { "AbcqlHeaderSorted", "id ▲" } },
+      got
+    )
+  end)
 end)

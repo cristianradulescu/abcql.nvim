@@ -26,11 +26,14 @@ the database the first time a node is expanded.
 
 - A node shows `loading...` while its children are fetched. Pressing `<CR>` or `l` again in the
   meantime does nothing.
-- Once loaded, a node shows how many children it has: `shop (6)`, `Indexes (2)`. A table counts its
-  columns. Counting never queries the database.
+- Metadata is right-aligned in one dim column: once loaded, how many children a node has
+  (`9 tables`; a table counts its columns), a column's type, `view` for a view, the datasource's
+  engine. Counting never queries the database.
+- A table's primary/foreign keys and indexes are in one `keys & indexes` node under its columns,
+  showing `keys · indexes` counts once loaded.
 - An expanded node with nothing in it shows `(none)`.
-- A datasource line carries the same marks as the editor's winbar: its `highlight` colour and
-  `[readonly]`. The active datasource is highlighted.
+- A datasource line uses its `highlight` colour. `●` marks the datasource attached to the editor
+  buffer (`○` the others), and a readonly one gets an `RO` badge.
 - Views have their own icon (`~` with `ui.icons = false`).
 - With MySQL, only the connection's database and the system schemas are listed.
 

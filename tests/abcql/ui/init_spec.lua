@@ -21,14 +21,43 @@ describe("UI", function()
     return vim.wo[vim.fn.bufwinid(vim.fn.bufnr("[abcql] Query Results"))].winbar
   end
 
-  --- The summary part of the results winbar, between the right-align mark and the keys hint
-  local function summary()
-    return results_winbar():match("%%=%%#[%w]+#(.-)%%%*  %%#AbcqlFooter#g%? keys")
+  --- The results winbar as displayed: highlight, truncation and alignment items removed
+  local function plain_winbar()
+    return (results_winbar():gsub("%%#[%w_]+#", ""):gsub("%%%*", ""):gsub("%%[<=]", ""))
+  end
+
+  --- Virtual lines of the results buffer: { line (0-indexed), texts (one per virtual line) }
+  local function virtual_lines()
+    local buf = vim.fn.bufnr("[abcql] Query Results")
+    local ns = require("abcql.ui.highlights").ns
+    local out = {}
+    for _, mark in ipairs(vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })) do
+      if mark[4].virt_lines then
+        local texts = {}
+        for _, chunks in ipairs(mark[4].virt_lines) do
+          table.insert(
+            texts,
+            table.concat(vim.tbl_map(function(c)
+              return c[1]
+            end, chunks))
+          )
+        end
+        table.insert(out, { mark[2], texts })
+      end
+    end
+    return out
   end
 
   local function output_lines()
     local buf = vim.fn.bufnr("[abcql] Query Output")
     return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  end
+
+  --- The result's summary (status chip text, view chips, LIMIT, duration), as the Output tab's
+  --- last line shows it
+  local function summary()
+    local output = output_lines()
+    return (output[#output]:gsub("^%-%- ", ""))
   end
 
   before_each(function()
@@ -101,7 +130,10 @@ describe("UI", function()
       local lines = results_lines()
       assert.are.same({ "    id  name ", "    ──────── ", " 1   1  x    " }, lines)
       assert.are.equal("1 row • 12ms", summary())
-      assert.is_not_nil(results_winbar():find("%#AbcqlSuccess#✓", 1, true))
+      -- the status chip: glyph and row count on the chip background, the duration on the right
+      assert.is_not_nil(results_winbar():find("%#AbcqlChip# %#AbcqlChipSuccess#✓", 1, true))
+      assert.is_not_nil(plain_winbar():find(" ✓ 1 row ", 1, true))
+      assert.is_not_nil(plain_winbar():find("12ms  g? keys ", 1, true))
     end)
 
     it("draws borders with ui.table_style = 'boxed'", function()
@@ -134,8 +166,8 @@ describe("UI", function()
     it("flags truncated results in the winbar", function()
       UI.open()
       UI.display({ headers = { "id" }, rows = { { "1" } }, row_count = 1, truncated = true })
-      assert.is_not_nil(summary():find("showing first 1 row (max_rows limit)", 1, true))
-      assert.is_not_nil(results_winbar():find("%=%#AbcqlTruncated#", 1, true))
+      assert.are.equal("1 row (max_rows limit)", summary())
+      assert.is_not_nil(results_winbar():find("%#AbcqlChipTruncated# (max_rows limit)", 1, true))
     end)
 
     it("says when a history entry was saved without its rows", function()
@@ -143,7 +175,47 @@ describe("UI", function()
       UI.display({ headers = { "id", "customer_email_address" }, rows = {}, row_count = 25, rows_omitted = true })
       local text = table.concat(results_lines(), "\n")
       assert.is_not_nil(text:find("Rows not saved in history", 1, true))
-      assert.are.equal("25 rows (rows not saved in history)", summary())
+      assert.are.equal("25 rows (not saved in history)", summary())
+    end)
+
+    it("shows the column types in a virtual row under the header, counted in the widths", function()
+      UI.open()
+      UI.display({
+        headers = { "id", "name" },
+        column_types = { "int", "varchar" },
+        rows = { { "1", "x" } },
+        row_count = 1,
+      })
+      assert.are.same(
+        { "     id  name    ", "    ──────────── ", " 1    1  x       " },
+        results_lines()
+      )
+      assert.are.same({ { 0, { "    int  varchar " } } }, virtual_lines())
+      require("abcql.config").ui.column_types = false
+      UI.display({ headers = { "id" }, column_types = { "int" }, rows = { { "1" } }, row_count = 1 })
+      assert.are.same({}, virtual_lines())
+    end)
+
+    it("drops the datasource, then the duration, from a narrow results winbar", function()
+      UI.open()
+      local ds = require("abcql.db").connectionRegistry:get_datasource("dev")
+      local win = vim.fn.bufwinid(vim.fn.bufnr("[abcql] Query Results"))
+      local result = { headers = { "id" }, rows = { { "1" } }, row_count = 1, duration_ms = 5, auto_limit = 1000 }
+      UI.display(result, nil, { datasource = ds })
+      assert.is_not_nil(plain_winbar():find("dev/shop · auto LIMIT 1000 · 5ms", 1, true))
+      -- a window beside the results one, so it can be narrowed
+      vim.api.nvim_win_call(win, function()
+        vim.cmd("rightbelow vnew")
+      end)
+      vim.api.nvim_win_set_width(win, 70)
+      UI.display(result, nil, { datasource = ds })
+      assert.is_nil(plain_winbar():find("dev/shop", 1, true))
+      assert.is_not_nil(plain_winbar():find("auto LIMIT 1000 · 5ms", 1, true))
+      vim.api.nvim_win_set_width(win, 58)
+      UI.display(result, nil, { datasource = ds })
+      assert.is_not_nil(plain_winbar():find(" ✓ 1 row ", 1, true))
+      assert.is_nil(plain_winbar():find("5ms", 1, true))
+      assert.is_not_nil(plain_winbar():find("auto LIMIT 1000", 1, true))
     end)
 
     it("shows an added LIMIT in the winbar", function()
@@ -164,12 +236,12 @@ describe("UI", function()
       local winbar = vim.wo[results_win].winbar
       assert.is_not_nil(winbar:find("dev/shop", 1, true))
       assert.is_nil(winbar:find("select", 1, true))
-      assert.is_not_nil(winbar:find("0 rows", 1, true))
       local output = output_lines()
       assert.is_not_nil(output[1]:find("^%-%- dev/shop • %d"))
       assert.are.same({ "-- c", "select  *", "from t" }, vim.list_slice(output, 2, 4))
       assert.are.equal("-- 0 rows • 5ms", output[#output])
-      assert.is_not_nil(winbar:find("%=%#AbcqlFooter#0 rows • 5ms%*  %#AbcqlFooter#g? keys", 1, true))
+      assert.is_not_nil(plain_winbar():find(" 0 rows ", 1, true))
+      assert.is_not_nil(plain_winbar():find("dev/shop · 5ms  g? keys ", 1, true))
     end)
 
     it("renders errors and clears stored results", function()
@@ -178,7 +250,7 @@ describe("UI", function()
       UI.display("boom")
       assert.is_nil(UI.get_current_results())
       assert.is_not_nil(table.concat(results_lines(), "\n"):find("boom", 1, true))
-      assert.is_not_nil(results_winbar():find("%#AbcqlError#✗", 1, true))
+      assert.is_not_nil(results_winbar():find("%#AbcqlChipError#✗", 1, true))
     end)
 
     it("shows a history entry's query in the Output tab, not above the table", function()
@@ -298,7 +370,8 @@ describe("UI", function()
       press("s", 1, "total")
       assert.are.same({ "3", "2", "1" }, ids())
       assert.is_not_nil(results_lines()[1]:find("total ▲", 1, true))
-      assert.are.equal("3 rows • sorted by total ▲", summary())
+      assert.are.equal("3 rows • ▲ total", summary())
+      assert.is_not_nil(plain_winbar():find(" ▲ total ", 1, true))
       press("s", 1, "total")
       assert.are.same({ "1", "2", "3" }, ids())
       assert.is_not_nil(results_lines()[1]:find("total ▼", 1, true))
@@ -330,11 +403,12 @@ describe("UI", function()
     it("keeps or drops rows equal to the cell under the cursor", function()
       press("=", 3, "name")
       assert.are.same({ "1" }, ids())
-      assert.are.equal("1 of 3 rows • filter: name = 'b'", summary())
+      assert.are.equal("1/3 • ≈ name = 'b'", summary())
+      assert.is_not_nil(results_lines()[1]:find("≈ name", 1, true))
       press("F", 3, "name")
       press("!", 5, "total")
       assert.are.same({ "1", "2" }, ids())
-      assert.are.equal("2 of 3 rows • filter: total IS NOT NULL", summary())
+      assert.are.equal("2/3 • ≈ total IS NOT NULL", summary())
     end)
 
     it("filters by text from a prompt and clears everything with X", function()
@@ -349,13 +423,38 @@ describe("UI", function()
       assert.are.equal("3 rows", summary())
     end)
 
+    it("says under the table how many rows the filter hides, and how to undo it", function()
+      press("=", 3, "name")
+      local marks = virtual_lines()
+      assert.are.equal(1, #marks)
+      assert.are.equal(2, marks[1][1]) -- under the last row
+      assert.are.same({ "", "    2 rows hidden by the filter · F drop the last · X clear all" }, marks[1][2])
+      press("X", 3, "id")
+      assert.are.same({}, virtual_lines())
+    end)
+
+    it("marks the filtered and the sorted column in the header and as winbar chips", function()
+      press("s", 1, "total")
+      press("!", 3, "total")
+      press("=", 3, "name")
+      assert.is_not_nil(results_lines()[1]:find("≈ name", 1, true))
+      assert.is_not_nil(results_lines()[1]:find("≈ total ▲", 1, true))
+      local plain = plain_winbar()
+      local first = plain:find(" ≈ total IS NOT NULL ", 1, true)
+      local second = plain:find(" ≈ name = 'a' ", 1, true)
+      local sort = plain:find(" ▲ total ", 1, true)
+      assert.is_true(first < second and second < sort)
+      assert.is_not_nil(results_winbar():find("%#AbcqlChipFilterMark#≈", 1, true))
+      assert.is_not_nil(results_winbar():find("%#AbcqlChipHeaderSorted#▲", 1, true))
+    end)
+
     it("says when no row matches the filter", function()
       vim.ui.input = function(_, on_confirm)
         on_confirm("zzz")
       end
       press("f", 3, "id")
       assert.are.equal(" No rows match the filter", results_lines()[3])
-      assert.are.equal("0 of 3 rows • filter: contains 'zzz'", summary())
+      assert.are.equal("0/3 • ≈ ~ 'zzz'", summary())
     end)
 
     it("exposes the visible rows for export", function()
@@ -376,11 +475,11 @@ describe("UI", function()
       })
       press("=", 3, "name")
       assert.are.same({ "1" }, ids())
-      assert.are.equal("1 of 2 rows • filter: name = 'NULL'", summary())
+      assert.are.equal("1/2 • ≈ name = 'NULL'", summary())
       press("X", 3, "id")
       press("=", 4, "name")
       assert.are.same({ "2" }, ids())
-      assert.are.equal("1 of 2 rows • filter: name IS NULL", summary())
+      assert.are.equal("1/2 • ≈ name IS NULL", summary())
     end)
 
     it("reads the text 'NULL' of an untyped result (older history) as SQL NULL", function()

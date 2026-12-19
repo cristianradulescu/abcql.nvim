@@ -82,9 +82,12 @@ type ProxyConfig struct {
 // and downstream code (ui/format.lua, export/*) expects headers/rows to
 // always be tables, never absent/null.
 type Response struct {
-	QueryType string     `json:"query_type,omitempty"`
-	Headers   []string   `json:"headers"`
-	Rows      [][]string `json:"rows"`
+	QueryType string   `json:"query_type,omitempty"`
+	Headers   []string `json:"headers"`
+	// ColumnTypes holds each column's database type name in lower case
+	// ("int", "varchar", "" when unknown), for a select only.
+	ColumnTypes []string   `json:"column_types,omitzero"`
+	Rows        [][]string `json:"rows"`
 	// Nulls lists the 0-based [row, col] of every SQL NULL cell. Such a cell
 	// still holds the text "NULL" (as before this field existed), so Nulls is
 	// what tells it from a text value 'NULL'. A statement's response always

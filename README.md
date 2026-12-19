@@ -66,6 +66,7 @@ Requires Neovim >= 0.11.0 and Go >= 1.26 (to build the backend). No other plugin
         cell_max_width = 50,    -- truncate wider cells (K shows the full value)
         table_style = "minimal", -- "minimal" (header rule only) | "boxed" (borders around every cell)
         row_numbers = true,     -- number the result rows (1..n as shown, after sort/filter)
+        column_types = true,    -- show each column's database type in a row under the header
         run_marker = "sign",    -- last run statement(s): "sign" (sign-column bar) | "line" (background)
       },
       query = {
@@ -227,7 +228,7 @@ Table-style datasources accept these optional flags:
 
 | Flag        | Values                          | Effect                                                                 |
 |-------------|---------------------------------|------------------------------------------------------------------------|
-| `readonly`  | `true`                          | Refuses INSERT/UPDATE/DELETE/DDL; shown as `[readonly]` in the winbar and the tree |
+| `readonly`  | `true`                          | Refuses INSERT/UPDATE/DELETE/DDL; shown as `[readonly]` in the winbar and `RO` in the tree |
 | `confirm`   | `"always"`, `"writes"`, `"never"` | Overrides the global `query.confirm` policy for this datasource       |
 | `highlight` | a highlight group name          | Colors the datasource name in the winbar and the tree (e.g. `"DiagnosticError"`) |
 | `auto_limit`| a number, or `false`            | Overrides `query.auto_limit` for this datasource (see [Row limits](#row-limits)) |
@@ -371,7 +372,8 @@ echo '{"engine":"mysql","host":"127.0.0.1","port":3306,"user":"root","database":
 echo '{"engine":"sqlite","database":"/path/to/app.db","sql":"select 1"}' | bin/abcql-backend exec
 ```
 
-Cells are strings, and a SQL NULL cell holds the text `"NULL"`. The response's `nulls` lists the
+Cells are strings, and a SQL NULL cell holds the text `"NULL"`. A select's `column_types` lists each
+column's database type in lower case (`"int"`, `"varchar"`; `""` when the driver doesn't say). The response's `nulls` lists the
 0-based `[row, col]` of every SQL NULL cell, which is what tells it apart from a text value
 `'NULL'` (`select null, 'NULL'` answers `"rows":[["NULL","NULL"]]` with `"nulls":[[0,0]]`).
 
@@ -561,8 +563,8 @@ with `query.session = "persistent"`, or per datasource with `session = "persiste
   (`information_schema.innodb_trx`), never guessed from the SQL text. Without the privilege the
   session is refused, and so is the run: abcql does not quietly fall back to one-shot. Grant it with
   `GRANT PROCESS ON *.* TO 'user'@'host'`.
-- **Winbar.** The editor winbar shows `session`, `TX ● 3 rows` (in red, with `, N locked` when rows
-  are locked) while a transaction is open, `autocommit off` after `SET autocommit = 0`, and the
+- **Winbar.** The right of the editor winbar shows `session #<connection id>`, and `● TX open · 3
+  rows modified` (in red, with `, N locked` when rows are locked) while a transaction is open, `autocommit off` after `SET autocommit = 0`, and the
   current database when `USE` moved it away from the datasource's. A bare `BEGIN` with nothing after
   it does not show yet: the server does not list a transaction until it has done something.
 - **Commands.** `:AbcqlTransactionCommit` and `:AbcqlTransactionRollback` send COMMIT / ROLLBACK
@@ -644,7 +646,10 @@ Sorting and filtering work on the loaded rows only, without re-running the query
 result (`auto LIMIT` / `max_rows` in the winbar) they don't see the rows that weren't fetched.
 Text filters are case-insensitive substrings; numeric columns sort as numbers, NULLs first when
 ascending. Only SQL NULL is a NULL: a text value `'NULL'` is shown as plain text (without the NULL
-highlight), sorts and filters as text, and is exported and followed (`gf`) as the string it is. Filters combine with AND and are listed in the results winbar (`12 of 1,000 rows • filter: …`).
+highlight), sorts and filters as text, and is exported and followed (`gf`) as the string it is. Filters combine with AND. Each one is a chip in the results winbar (`≈ name = 'a'`), after the
+status chip (`✓ 12/1,000`: rows shown / rows loaded), and the sort is one too (`▲ total`); the
+header puts `≈` in front of a filtered column and colours the sorted one. Under a filtered table a
+dim line says how many rows are hidden, and that `F` / `X` undo it.
 A new result, or moving through history, starts unsorted and unfiltered. Export and the cell keys
 (`K`, `yc`, `yr`, `yC`) act on what is shown.
 
@@ -680,11 +685,13 @@ on it again meanwhile does nothing.
 shows changes made since the node was expanded. It works on a table and on anything under it (its
 keys, indexes and their folders); on a column it describes the column.
 
-Once a node's children are loaded, its line shows how many there are (a table counts its columns):
-`shop (6)`, `Indexes (2)`. Counting never queries the database.
+Metadata is right-aligned in one dim column: once a node's children are loaded, how many there are
+(`9 tables`; a table counts its columns), a column's type, `view` for a view, a datasource's engine.
+Counting never queries the database. A table's keys and indexes sit in one `keys & indexes` node
+under its columns (`1 · 2`: keys · indexes).
 
-A datasource's line carries the same marks as the editor's winbar: its `highlight` color and
-`[readonly]`. Views get their own icon (`~` with ASCII icons), so they stand apart from tables. Set
+A datasource's line uses its `highlight` color, `●` marks the one attached to the editor buffer
+(`○` the others) and a readonly one gets an `RO` badge. Views get their own icon (`~` with ASCII icons), so they stand apart from tables. Set
 `ui = { icons = false }` if you do not use a Nerd Font.
 
 ### Query History

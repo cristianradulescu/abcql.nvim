@@ -3,6 +3,8 @@ local M = {}
 
 local Nulls = require("abcql.db.nulls")
 
+local chip_groups
+
 --- Namespace for abcql extmarks
 M.ns = vim.api.nvim_create_namespace("abcql_results")
 
@@ -48,6 +50,14 @@ function M.setup()
   vim.api.nvim_set_hl(0, "AbcqlBorder", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "AbcqlHeader", { bold = true, default = true })
   vim.api.nvim_set_hl(0, "AbcqlHeaderSeparator", { link = "Comment", default = true })
+  -- The sorted column's header (name and ▲/▼), and the ≈ in front of a filtered column's name
+  vim.api.nvim_set_hl(0, "AbcqlHeaderSorted", { link = "Function", default = true })
+  vim.api.nvim_set_hl(0, "AbcqlFilterMark", { link = "DiagnosticWarn", default = true })
+  -- Type row under the header (column type names)
+  vim.api.nvim_set_hl(0, "AbcqlColumnType", { link = "Comment", default = true })
+  -- "N rows hidden by the filter" under the table
+  vim.api.nvim_set_hl(0, "AbcqlHint", { link = "Comment", default = true })
+  vim.api.nvim_set_hl(0, "AbcqlHintKey", { link = "Special", default = true })
 
   -- Cell values
   vim.api.nvim_set_hl(0, "AbcqlNull", { link = "Comment", default = true })
@@ -92,14 +102,72 @@ function M.setup()
   vim.api.nvim_set_hl(0, "AbcqlTransaction", { link = "ErrorMsg", default = true })
   vim.api.nvim_set_hl(0, "AbcqlRunning", { link = "DiagnosticInfo", default = true })
   vim.api.nvim_set_hl(0, "AbcqlTruncated", { link = "DiagnosticWarn", default = true })
+  -- Background of the winbar chips (status, filters, sort); the text inside keeps its own
+  -- group's colour on this background (see chip_group)
+  vim.api.nvim_set_hl(0, "AbcqlChip", { link = "CursorLine", default = true })
 
   -- Datasource tree
   vim.api.nvim_set_hl(0, "AbcqlTreeTitle", { link = "Title", default = true })
   vim.api.nvim_set_hl(0, "AbcqlTreeIcon", { link = "Special", default = true })
   vim.api.nvim_set_hl(0, "AbcqlTreeType", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "AbcqlTreeActive", { link = "Function", default = true })
+  -- Right-aligned metadata column (counts, types, engine)
+  vim.api.nvim_set_hl(0, "AbcqlTreeMeta", { link = "Comment", default = true })
+  -- Readonly badge (RO) in the tree: background from AbcqlReadonly's colour, see setup_badges
+  vim.api.nvim_set_hl(0, "AbcqlTreeReadonly", { link = "AbcqlReadonly", default = true })
 
+  -- Chip variants are derived from the groups above: drop them so they are derived again
+  chip_groups = {}
   M.setup_sticky_header()
+  M.setup_badges()
+end
+
+--- Derived chip groups already defined ("AbcqlChip" .. suffix → true)
+chip_groups = {}
+
+--- The group to draw `group`'s text inside a chip: its foreground (and bold/italic) on
+--- AbcqlChip's background. Defined on first use, again after a colorscheme change.
+--- @param group string|nil nil for the chip's own text colour
+--- @return string
+function M.chip_group(group)
+  if not group or group == "AbcqlChip" then
+    return "AbcqlChip"
+  end
+  local name = "AbcqlChip" .. group:gsub("^Abcql", "")
+  if not chip_groups[name] then
+    local chip = vim.api.nvim_get_hl(0, { name = "AbcqlChip", link = false })
+    local base = vim.api.nvim_get_hl(0, { name = group, link = false })
+    vim.api.nvim_set_hl(0, name, {
+      fg = base.fg or chip.fg,
+      bg = chip.bg,
+      bold = base.bold or chip.bold,
+      italic = base.italic,
+      ctermfg = base.ctermfg or chip.ctermfg,
+      ctermbg = chip.ctermbg,
+    })
+    chip_groups[name] = true
+  end
+  return name
+end
+
+--- Badges (the tree's RO) read as a coloured block: the group's colour as background, the
+--- pane's background as text. Skipped when the user set the badge group themselves.
+function M.setup_badges()
+  local current = vim.api.nvim_get_hl(0, { name = "AbcqlTreeReadonly" })
+  if not (current.link == "AbcqlReadonly" and current.default) then
+    return
+  end
+  local color = vim.api.nvim_get_hl(0, { name = "AbcqlReadonly", link = false })
+  local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+  if color.fg then
+    vim.api.nvim_set_hl(0, "AbcqlTreeReadonly", {
+      fg = normal.bg,
+      bg = color.fg,
+      bold = true,
+      ctermfg = normal.ctermbg,
+      ctermbg = color.ctermfg,
+    })
+  end
 end
 
 --- The sticky header float shows the header line alone, without the rule line under it, so it
@@ -107,7 +175,12 @@ end
 --- the float reads as the in-buffer header and its rule, in one line.
 function M.setup_sticky_header()
   local rule = vim.api.nvim_get_hl(0, { name = "AbcqlHeaderSeparator", link = false })
-  for _, pair in ipairs({ { "AbcqlStickyHeader", "AbcqlHeader" }, { "AbcqlStickyBorder", "AbcqlBorder" } }) do
+  for _, pair in ipairs({
+    { "AbcqlStickyHeader", "AbcqlHeader" },
+    { "AbcqlStickyBorder", "AbcqlBorder" },
+    { "AbcqlStickyHeaderSorted", "AbcqlHeaderSorted" },
+    { "AbcqlStickyFilterMark", "AbcqlFilterMark" },
+  }) do
     local base = vim.api.nvim_get_hl(0, { name = pair[2], link = false })
     local spec = vim.tbl_extend("force", base, { underline = true, sp = rule.fg, default = true })
     vim.api.nvim_set_hl(0, pair[1], spec)
@@ -217,7 +290,9 @@ end
 --- @param line_offset number Line of the table's first line (0-indexed)
 --- @param widths table Column widths array
 --- @param layout abcql.ui.TableLayout|nil Defaults to the boxed layout
-function M.apply_highlights(buf, results, line_offset, widths, layout)
+--- @param marks abcql.ui.HeaderMarks|nil The sorted and filtered columns (their header labels carry the marks)
+function M.apply_highlights(buf, results, line_offset, widths, layout, marks)
+  marks = marks or {}
   layout = layout or require("abcql.ui.format").layouts.boxed
   local headers = results.headers or {}
   local rows = results.rows or {}
@@ -247,7 +322,13 @@ function M.apply_highlights(buf, results, line_offset, widths, layout)
     local s, e = content_range(header_text, info)
     if headers[i] and s then
       M.add(buf, "AbcqlBorder", header_line, gap_start, s)
-      M.add(buf, "AbcqlHeader", header_line, s, e)
+      local group = marks.sorted == i and "AbcqlHeaderSorted" or "AbcqlHeader"
+      local mark = M.FILTER_MARK
+      if marks.filtered and marks.filtered[i] and header_text:sub(s + 1, s + #mark) == mark then
+        M.add(buf, "AbcqlFilterMark", header_line, s, s + #mark)
+        s = s + #mark
+      end
+      M.add(buf, group, header_line, s, e)
       gap_start = e --[[@as number]]
     end
   end
@@ -299,6 +380,28 @@ function M.apply_highlights(buf, results, line_offset, widths, layout)
   if layout.boxed then
     M.add(buf, "AbcqlBorder", data_line + #rows, 0, -1)
   end
+end
+
+--- Glyph in front of a filtered column's header name (followed by a space)
+M.FILTER_MARK = "≈"
+
+---@class abcql.ui.HeaderMarks
+---@field sorted number|nil Index of the sorted column
+---@field filtered table<number, boolean>|nil Columns a filter applies to
+
+--- Show virtual lines under a buffer line (they take no buffer line, so table geometry is
+--- unchanged); they scroll horizontally with the text.
+--- @param buf number
+--- @param line number 0-indexed line the virtual lines go under
+--- @param virt_lines { [1]: string, [2]: string }[][] Per line: text and highlight group pairs
+function M.add_virtual_lines(buf, line, virt_lines)
+  if line < 0 or line >= vim.api.nvim_buf_line_count(buf) then
+    return
+  end
+  pcall(vim.api.nvim_buf_set_extmark, buf, M.ns, line, 0, {
+    virt_lines = virt_lines,
+    virt_lines_overflow = "scroll",
+  })
 end
 
 --- Apply highlights for error display

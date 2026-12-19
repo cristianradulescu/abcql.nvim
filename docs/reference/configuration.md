@@ -17,6 +17,7 @@ require("abcql").setup({
     cell_max_width = 50,     -- cut wider cells (K shows the full value)
     table_style = "minimal", -- "minimal" (header rule only) | "boxed" (borders around every cell)
     row_numbers = true,      -- number the result rows (as shown, after sort/filter)
+    column_types = true,     -- column types in a row under the header
     run_marker = "sign",     -- last run statement(s): "sign" (sign-column bar) | "line" (background)
   },
   query = {
@@ -56,6 +57,7 @@ require("abcql").setup({
 | `cell_max_width` | `50` | Maximum column width in the results table |
 | `table_style` | `"minimal"` | `"minimal"` or `"boxed"` |
 | `row_numbers` | `true` | Row-number gutter in results |
+| `column_types` | `true` | Row of column types under the results header |
 | `run_marker` | `"sign"` | How the last run statements are marked: `"sign"` (sign-column bar and coloured line numbers) or `"line"` (line background) |
 
 ## `query`

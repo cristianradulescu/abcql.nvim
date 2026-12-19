@@ -157,6 +157,30 @@ describe("Tree schema loading", function()
     assert.are.equal("UNIQUE idx_placed (placed, id)", indexes.children[1].name)
   end)
 
+  it("folds keys and indexes into one node under the columns", function()
+    answers.columns = { { name = "id", type = "int", qualified = "`orders`.`id`" } }
+    answers.constraints = { primary_key = { "id" }, foreign_keys = {} }
+    answers.indexes = { { name = "idx_placed", columns = { "placed" }, unique = false } }
+    local ds = datasource_node().metadata.datasource
+    local orders = { type = "table", name = "orders", level = 2, metadata = { datasource = ds, table_name = "orders" } }
+    Tree.load_columns(orders, function() end)
+    local keys = orders.children[2]
+    assert.are.equal("keys_folder", keys.type)
+    assert.are.equal(2, #orders.children)
+    local loaded
+    Tree.load_keys(keys, function(ok)
+      loaded = ok
+    end)
+    assert.is_true(loaded)
+    assert.are.same(
+      { "PK: id", "idx_placed (placed)" },
+      vim.tbl_map(function(n)
+        return n.name
+      end, keys.children)
+    )
+    assert.are.equal(4, keys.children[1].level)
+  end)
+
   it("describes a table with its columns, keys and indexes", function()
     answers.columns = {
       { name = "id", type = "int", qualified = "`orders`.`id`" },
@@ -325,7 +349,8 @@ describe("Tree.render", function()
   it("starts with the datasources, without a title line", function()
     local root = Tree.build_from_registry(registry({ "prod", "dev" }))
     local lines = Tree.render(root, { active_datasource = "dev" })
-    assert.is_not_nil(lines[1]:find("dev (active)", 1, true))
+    assert.is_not_nil(lines[1]:find("● dev", 1, true))
+    assert.is_not_nil(lines[2]:find("○ prod", 1, true))
     assert.is_not_nil(lines[2]:find("prod", 1, true))
     assert.are.equal("dev", Tree.get_node_at_line(1).name)
     assert.are.equal(1, Tree.get_line_of_node(root.children[1]))
@@ -336,9 +361,10 @@ describe("Tree.render", function()
     local root = Tree.build_from_registry(registry({ "dev", "prod" }))
     root.children[2].metadata.datasource.readonly = true
     root.children[2].metadata.datasource.highlight = "DiagnosticError"
+    root.children[2].metadata.datasource.adapter = { ENGINE = "mysql" }
     local lines, highlights = Tree.render(root, { active_datasource = "dev" })
-    assert.are.equal("> @ dev (active)", lines[1])
-    assert.are.equal("> @ prod [readonly]", lines[2])
+    assert.are.equal("> * dev", lines[1])
+    assert.are.equal("> o prod mysql  RO ", lines[2])
     local function groups(line)
       local out = {}
       for _, hl in ipairs(highlights) do
@@ -349,13 +375,16 @@ describe("Tree.render", function()
       return out
     end
     assert.are.same(
-      { { "AbcqlTreeIcon", "> @" }, { "AbcqlTreeActive", "dev" }, { "AbcqlTreeActive", " (active)" } },
+      { { "AbcqlTreeIcon", "> *" }, { "AbcqlTreeActive", "> *" }, { "AbcqlTreeActive", "dev" } },
       groups(0)
     )
-    assert.are.same(
-      { { "AbcqlTreeIcon", "> @" }, { "DiagnosticError", "prod" }, { "AbcqlReadonly", " [readonly]" } },
-      groups(1)
-    )
+    assert.are.same({
+      { "AbcqlTreeIcon", "> o" },
+      { "DiagnosticError", "prod" },
+      { "AbcqlTreeMeta", "mysql" },
+      { "AbcqlTreeMeta", " " },
+      { "AbcqlTreeReadonly", " RO " },
+    }, groups(1))
   end)
 
   it("marks views with their own icon", function()
@@ -369,7 +398,7 @@ describe("Tree.render", function()
     }
     local lines = Tree.render(root)
     assert.are.equal("  > = orders", lines[2])
-    assert.are.equal("  > ~ order_totals", lines[3])
+    assert.are.equal("  > ~ order_totals view", lines[3])
   end)
 
   it("says (none) under an expanded node without children", function()
@@ -390,22 +419,48 @@ describe("Tree.render", function()
     local root = Tree.build_from_registry(registry({ "dev" }))
     local ds = root.children[1]
     local column = { type = "column", name = "id", level = 3, metadata = { column_type = "int" } }
-    local indexes = { type = "indexes_folder", name = "Indexes", level = 3, children = {}, metadata = {} }
-    local orders = { type = "table", name = "orders", level = 2, children = { column, indexes }, metadata = {} }
+    local keys = {
+      type = "keys_folder",
+      name = "keys & indexes",
+      level = 3,
+      children = {
+        { type = "constraint", name = "PK: id", level = 4, metadata = { constraint_type = "primary_key" } },
+        { type = "index", name = "idx (id)", level = 4, metadata = {} },
+        { type = "index", name = "idx2 (id)", level = 4, metadata = {} },
+      },
+      metadata = {},
+    }
+    local orders = { type = "table", name = "orders", level = 2, children = { column, keys }, metadata = {} }
     local unloaded = { type = "table", name = "users", level = 2, metadata = {} }
     local shop = { type = "database", name = "shop", level = 1, children = { orders, unloaded }, metadata = {} }
     ds.expanded, shop.expanded, orders.expanded = true, true, true
     ds.children = { shop }
     local lines = Tree.render(root)
     assert.are.same({
-      "v @ dev (1)",
-      "  v # shop (2)",
-      "    v = orders (1)",
-      "      - id (int)",
-      "      > * Indexes (0)",
+      "v o dev",
+      "  v # shop 2 tables",
+      "    v = orders 1",
+      "      - id int",
+      "      > ! keys & indexes 1 · 2",
       "    > = users",
       "",
     }, lines)
+  end)
+
+  it("right-aligns the metadata to the window width", function()
+    require("abcql.config").setup({ ui = { icons = false } })
+    local root = Tree.build_from_registry(registry({ "dev" }))
+    local ds = root.children[1]
+    ds.expanded = true
+    ds.children = {
+      { type = "column", name = "id", level = 1, metadata = { column_type = "int" } },
+      { type = "column", name = "a_long_column_name", level = 1, metadata = { column_type = "varchar" } },
+    }
+    local lines = Tree.render(root, { width = 20 })
+    assert.are.equal("v o dev", lines[1])
+    assert.are.equal("  - id          int", lines[2])
+    -- too long to align: one space after the name
+    assert.are.equal("  - a_long_column_name varchar", lines[3])
   end)
 
   it("says so when no datasource is configured", function()

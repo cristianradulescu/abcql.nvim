@@ -116,7 +116,7 @@ buffer: highlights, initial winbar).
 (gitignored). It's spawned as a one-shot subprocess per operation — `lua/abcql/backend/init.lua`
 (`Backend.invoke`/`invoke_sync`) runs it via `vim.system`, writing a JSON request to stdin
 (`{engine, host, port, user, password, database, options, proxy, sql, timeout_ms}`) and reading a
-single JSON response from stdout (`{query_type, headers, rows, row_count, affected_rows, matched_rows,
+single JSON response from stdout (`{query_type, headers, column_types, rows, row_count, affected_rows, matched_rows,
 changed_rows, warnings, duration_ms}` on success, `{error}` on failure, always valid JSON either way).
 No daemon, no connection pooling — same shell-per-query shape as before, but the backend holds a real
 `database/sql` + `go-sql-driver/mysql` connection instead of text-scraping the `mysql` CLI's output.
@@ -409,8 +409,12 @@ state. Editor buffer ownership matters on `UI.close()`: buffers abcql created it
 
 Context lives in winbars, not notifications: the editor window's winbar shows the attached
 datasource (`Database.winbar_text`, re-applied on `BufWinEnter` since `winbar` is window-local) and
-the results window's winbar shows the Result/Output tabs • datasource/db • row count/duration (or
-the running timer). The results window shows one of two buffers: `results_buf` (Result tab, the
+the results window's winbar shows the Result/Output tabs, chips (status + row count, one per
+filter, the sort; `highlights.chip_group` puts a group's colour on `AbcqlChip`'s background) and
+on the right datasource/db • auto LIMIT • duration, dropping the datasource then the duration when
+narrow (`build_results_winbar` gets the width; `WinResized` rebuilds it from `state.winbar_args`).
+The column-type row and the "rows hidden by the filter" hint are virtual lines (extmarks), so they
+don't shift `state.table_top_line`. The results window shows one of two buffers: `results_buf` (Result tab, the
 table) or `output_buf` (Output tab: the SQL as sent — `display_opts.sent_query` — plus where/when it
 ran and the outcome, rendered by `render_output`). `show_results_tab` swaps them (lifting
 `winfixbuf` for the swap; the `BufEnter` guard accepts both), and `UI.display` always returns to

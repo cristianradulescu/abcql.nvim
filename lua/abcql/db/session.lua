@@ -86,18 +86,27 @@ function Sessions.winbar_text(state, datasource_db)
   if not state then
     return ""
   end
-  local text = " %#AbcqlTabInactive#session%*"
-  if state.in_transaction then
-    local locked = (state.rows_locked or 0) > 0 and string.format(", %d locked", state.rows_locked) or ""
-    text = text .. string.format(" %%#AbcqlTransaction# TX ● %d rows%s %%*", state.rows_modified or 0, locked)
-  elseif state.autocommit == false then
-    text = text .. " %#AbcqlWarning#autocommit off%*"
-  end
+  -- Right-aligned: the transaction chip (hard to miss before closing the buffer), then the session
+  local text = "%="
   local db = state.database
   if type(db) == "string" and db ~= "" and db ~= datasource_db then
-    text = text .. " %#AbcqlDatasource#→ " .. db:gsub("%%", "%%%%") .. "%*"
+    text = text .. "%#AbcqlDatasource#→ " .. db:gsub("%%", "%%%%") .. "%* "
   end
-  return text
+  if state.in_transaction then
+    local modified = state.rows_modified or 0
+    local locked = (state.rows_locked or 0) > 0 and string.format(", %d locked", state.rows_locked) or ""
+    text = text
+      .. string.format(
+        "%%#AbcqlTransaction# ● TX open · %d %s modified%s %%* ",
+        modified,
+        modified == 1 and "row" or "rows",
+        locked
+      )
+  elseif state.autocommit == false then
+    text = text .. "%#AbcqlWarning#autocommit off%* "
+  end
+  local id = state.connection_id
+  return text .. "%#AbcqlTabInactive#session" .. (id and (" #" .. tostring(id)) or "") .. " %*"
 end
 
 --- The buffer's live session, opening it first when there is none.
