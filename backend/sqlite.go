@@ -36,7 +36,7 @@ func execSQLite(req *Request) (*Response, error) {
 	}
 	defer db.Close()
 
-	return runSQL(db, req, sqliteColumnKind)
+	return runSQL(db, req, sqliteEngine)
 }
 
 // openSQLite opens the SQLite file named by req.Database, which must exist.
@@ -61,6 +61,9 @@ func openSQLite(req *Request) (*sql.DB, error) {
 	}
 	return db, nil
 }
+
+// sqliteEngine: SQLite reports no warnings.
+var sqliteEngine = engine{kindFor: sqliteColumnKind}
 
 // sqliteColumnKind: the driver returns TEXT values as strings and only BLOB
 // values as []byte, so any []byte is binary regardless of the declared type.

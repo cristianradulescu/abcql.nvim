@@ -2,7 +2,10 @@
 local UI = {}
 
 ---@alias abcql.UI.LayoutOpts { editor_buf: number?, editor_buf_owned: boolean? }
----@alias abcql.UI.DisplayOpts { query: string?, sent_query: string?, datasource: Datasource?, history_position: string?, history_id: string?, executed_at: integer? }
+--- Where the statement a result came from starts in the editor: `text` begins at (`line`, `col`)
+---@alias abcql.UI.Location { bufnr: number, line: number, col: number, text: string }
+
+---@alias abcql.UI.DisplayOpts { query: string?, sent_query: string?, datasource: Datasource?, history_position: string?, history_id: string?, executed_at: integer?, location: abcql.UI.Location? }
 
 -- Augroup for all UI-related autocmds (WinClosed, BufEnter guards)
 local AUGROUP = vim.api.nvim_create_augroup("abcql_ui", { clear = true })
@@ -67,6 +70,8 @@ local state = {
 
   -- Timer driving the "Running…" indicator
   running_timer = nil,
+  -- Buffer position (0-based line, byte col) the shown error points at, for gd
+  error_spot = nil,
 }
 
 --- Read the `ui` config section with defaults for anything missing
@@ -200,7 +205,7 @@ end
 local STATUS_GLYPHS = {
   ok = { "✓", "AbcqlSuccess" },
   error = { "✗", "AbcqlError" },
-  running = { "●", "AbcqlRunning" },
+  running = { "⟳", "AbcqlRunning" },
 }
 
 --- Text and highlight group of a winbar part
@@ -213,7 +218,8 @@ local STATUS_GLYPHS = {
 ---@field chips { glyph: string, glyph_group: string, text: string }[]|nil Filter and sort chips
 ---@field limit abcql.ui.WinbarSegment|nil "auto LIMIT N"
 ---@field duration abcql.ui.WinbarSegment|nil
----@field note abcql.ui.WinbarSegment|nil Last item on the right ("no query yet", "<C-c> cancel")
+---@field stale abcql.ui.WinbarSegment|nil While a query runs: what the dimmed previous result is
+---@field note abcql.ui.WinbarSegment[]|nil Last item on the right ("no query yet", "<C-c> cancel")
 
 --- @param segments abcql.ui.WinbarSegment[]
 --- @return number
@@ -285,8 +291,10 @@ local function build_results_winbar(opts, bar, width)
     left_width = left_width + segments_width(segs) + 1
   end
   if opts.history_position then
-    table.insert(left_parts, render_segments({ { opts.history_position, "AbcqlQueryLabel" } }))
-    left_width = left_width + vim.fn.strdisplaywidth(opts.history_position) + 1
+    -- A replayed result says so in its own chip, after the status
+    local segs = chip_segments({ { "↶", "AbcqlHistory" }, { " " .. opts.history_position, "AbcqlChip" } })
+    table.insert(left_parts, render_segments(segs, true) .. "%*")
+    left_width = left_width + segments_width(segs) + 1
   end
 
   -- Right side, by drop priority
@@ -295,9 +303,10 @@ local function build_results_winbar(opts, bar, width)
     datasource = label and { label, opts.datasource.highlight or "AbcqlDatasource" } or nil,
     limit = bar.limit,
     duration = bar.duration,
+    stale = bar.stale,
     note = bar.note,
   }
-  local order = { "datasource", "limit", "duration", "note" }
+  local order = { "datasource", "limit", "duration", "stale", "note" }
   local keys_width = vim.fn.strdisplaywidth("  g? keys ")
   local function right_segments()
     local segs = {}
@@ -306,12 +315,16 @@ local function build_results_winbar(opts, bar, width)
         if #segs > 0 then
           table.insert(segs, { " · ", "AbcqlBorder" })
         end
-        table.insert(segs, items[key])
+        if key == "note" then
+          vim.list_extend(segs, items[key])
+        else
+          table.insert(segs, items[key])
+        end
       end
     end
     return segs
   end
-  for _, key in ipairs({ "datasource", "duration" }) do
+  for _, key in ipairs({ "datasource", "stale", "duration" }) do
     if width and left_width + segments_width(right_segments()) + keys_width > width then
       items[key] = nil
     end
@@ -551,8 +564,30 @@ local function result_datasource()
   return datasource, shown.adapter and shown.adapter.config and shown.adapter.config.database
 end
 
---- Show a floating popup with the full cell content, followed by the row its foreign key
---- references (fetched asynchronously, appended when it arrives)
+--- Follow the foreign key of the cell under the cursor: show the referenced row as a new
+--- result (and history entry, so <C-o> goes back)
+local function follow_foreign_key()
+  local cell = get_cell_at_cursor()
+  if not cell then
+    vim.notify("abcql: no cell under cursor", vim.log.levels.INFO)
+    return
+  end
+  local datasource, database = result_datasource()
+  if not datasource then
+    vim.notify("abcql: the datasource of this result is not configured", vim.log.levels.WARN)
+    return
+  end
+  local query = (state.display_opts or {}).query
+  require("abcql.db.follow").follow(datasource, database, query, state.current_results, cell.row_idx, cell.col_idx)
+end
+
+--- Longest a value may be to go in the cell popup's title ("dept_no = d009")
+local POPUP_TITLE_VALUE = 40
+
+--- Show a floating popup with the full cell content, sized to it, followed by the row its
+--- foreign key references (fetched asynchronously; the popup grows when it arrives). A short
+--- value goes in the title, and the referenced row then takes the body; the keys are in the
+--- footer.
 local function show_cell_popup()
   local cell = get_cell_at_cursor()
 
@@ -562,14 +597,29 @@ local function show_cell_popup()
   end
 
   local value = cell_to_string(cell.value)
+  local lines = vim.split(value, "\n")
+  local titled = #lines == 1 and vim.fn.strdisplaywidth(value) <= POPUP_TITLE_VALUE
+  local title = " " .. cell.header .. (titled and (" = " .. value) or "") .. " "
+  local footer = " gf open  y yank  q close "
 
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
-  local lines = vim.split(value, "\n")
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 
-  local width = math.min(80, vim.o.columns - 10)
-  local height = math.min(20, vim.o.lines - 10)
+  local max_width = math.min(80, vim.o.columns - 10)
+  local max_height = math.min(20, vim.o.lines - 10)
+  -- Fits the content and the title/footer, up to max_width x max_height (long lines wrap)
+  local function size()
+    local width = math.max(vim.fn.strdisplaywidth(title), vim.fn.strdisplaywidth(footer))
+    local height = 0
+    for _, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+      local w = vim.fn.strdisplaywidth(line) + 1
+      width = math.max(width, w)
+      height = height + math.max(1, math.ceil(w / max_width))
+    end
+    return math.min(width, max_width), math.max(math.min(height, max_height), 1)
+  end
+  local width, height = size()
 
   local win = vim.api.nvim_open_win(buf, true, {
     relative = "cursor",
@@ -579,8 +629,18 @@ local function show_cell_popup()
     height = height,
     style = "minimal",
     border = "rounded",
-    title = " " .. cell.header .. " (q close, y yank) ",
-    title_pos = "center",
+    title = { { title, "AbcqlHeader" } },
+    title_pos = "left",
+    footer = {
+      { " " },
+      { "gf", "AbcqlHintKey" },
+      { " open  ", "AbcqlHint" },
+      { "y", "AbcqlHintKey" },
+      { " yank  ", "AbcqlHint" },
+      { "q", "AbcqlHintKey" },
+      { " close ", "AbcqlHint" },
+    },
+    footer_pos = "right",
   })
 
   vim.wo[win].wrap = true
@@ -604,23 +664,41 @@ local function show_cell_popup()
     close()
     vim.notify("abcql: cell yanked", vim.log.levels.INFO)
   end, { buffer = buf, desc = "Yank full cell value" })
+  -- The results window's cursor is still on the cell
+  vim.keymap.set("n", "gf", function()
+    close()
+    follow_foreign_key()
+  end, { buffer = buf, desc = "Follow the foreign key" })
 
   local datasource, database = result_datasource()
   if datasource and not require("abcql.db.nulls").is_null(cell.value) then
     local results = state.current_results
     local query = (state.display_opts or {}).query
     local Follow = require("abcql.db.follow")
-    Follow.preview(datasource, database, query, results, cell.row_idx, cell.col_idx, width, function(ref, names)
+    -- A titled value is replaced by the first referenced row; others go under it
+    local replace = titled
+    Follow.preview(datasource, database, query, results, cell.row_idx, cell.col_idx, max_width, function(ref, names)
       if not vim.api.nvim_buf_is_valid(buf) then
         return
       end
-      -- 0-based line of the heading, after the blank separator line
-      local start = vim.api.nvim_buf_line_count(buf) + 1
-      vim.api.nvim_buf_set_lines(buf, -1, -1, false, vim.list_extend({ "" }, ref))
+      -- 0-based line of the "→ table.column" line
+      local start
+      if replace then
+        replace = false
+        start = 0
+        vim.api.nvim_buf_set_lines(buf, 0, -1, false, ref)
+      else
+        start = vim.api.nvim_buf_line_count(buf) + 1
+        vim.api.nvim_buf_set_lines(buf, -1, -1, false, vim.list_extend({ "" }, ref))
+      end
       local highlights = require("abcql.ui.highlights")
-      highlights.add(buf, "Title", start, 0, -1)
+      highlights.add(buf, "AbcqlHint", start, 0, -1)
       for _, name in ipairs(names) do
         highlights.add(buf, "AbcqlHeader", start + name.line - 1, name.col_start, name.col_end)
+      end
+      if vim.api.nvim_win_is_valid(win) then
+        local w, h = size()
+        vim.api.nvim_win_set_config(win, { width = w, height = h })
       end
     end)
   end
@@ -819,21 +897,26 @@ local function clear_view()
   UI.refresh_view()
 end
 
---- Follow the foreign key of the cell under the cursor: show the referenced row as a new
---- result (and history entry, so <C-o> goes back)
-local function follow_foreign_key()
-  local cell = get_cell_at_cursor()
-  if not cell then
-    vim.notify("abcql: no cell under cursor", vim.log.levels.INFO)
+--- Jump to the statement the shown result came from (for an error, to where it points) in the
+--- editor window
+local function go_to_statement()
+  local location = (state.display_opts or {}).location
+  if not location or not vim.api.nvim_buf_is_valid(location.bufnr) then
+    vim.notify("abcql: this result has no statement in an open buffer", vim.log.levels.INFO)
     return
   end
-  local datasource, database = result_datasource()
-  if not datasource then
-    vim.notify("abcql: the datasource of this result is not configured", vim.log.levels.WARN)
+  local win = state.editor_win
+  if not (win and vim.api.nvim_win_is_valid(win)) then
+    vim.notify("abcql: the editor window is closed", vim.log.levels.INFO)
     return
   end
-  local query = (state.display_opts or {}).query
-  require("abcql.db.follow").follow(datasource, database, query, state.current_results, cell.row_idx, cell.col_idx)
+  if vim.api.nvim_win_get_buf(win) ~= location.bufnr then
+    vim.api.nvim_win_set_buf(win, location.bufnr)
+  end
+  local spot = state.error_spot or { line = location.line - 1, col = location.col }
+  local last = vim.api.nvim_buf_line_count(location.bufnr)
+  vim.api.nvim_set_current_win(win)
+  pcall(vim.api.nvim_win_set_cursor, win, { math.min(spot.line + 1, last), spot.col })
 end
 
 --- Keys of the results window, grouped as the `g?` legend shows them. Each entry is
@@ -925,6 +1008,7 @@ local RESULTS_KEYMAPS = {
     title = "Query",
     output = true,
     maps = {
+      { { "gd" }, go_to_statement, "go to the statement in the editor (for an error, where it points)" },
       {
         { "<C-c>" },
         function()
@@ -1465,7 +1549,7 @@ function UI.open(opts)
   vim.api.nvim_win_set_buf(state.editor_win, state.editor_buf)
 
   state.results_tab = "result"
-  update_results_winbar({}, { note = { "no query yet", "AbcqlFooter" } })
+  update_results_winbar({}, { note = { { "no query yet", "AbcqlFooter" } } })
   open_results_window()
 
   -- Return focus to the editor window
@@ -1549,6 +1633,14 @@ function UI.open(opts)
     pattern = { "AbcqlDatasourceAttached", "AbcqlSessionChanged" },
     callback = function()
       UI.refresh_tree()
+    end,
+  })
+  -- A write's "transaction open" line follows the session (commit, rollback)
+  vim.api.nvim_create_autocmd("User", {
+    group = AUGROUP,
+    pattern = "AbcqlSessionChanged",
+    callback = function()
+      UI.refresh_write()
     end,
   })
 end
@@ -1784,7 +1876,68 @@ local function show_outcome(opts, bar, group, outcome)
   render_output(opts, outcome or { bar_summary(bar) }, group)
 end
 
---- Show the "Running…" indicator in the results winbar
+--- Namespace of the dimming over the previous result while a query runs
+local STALE_NS = vim.api.nvim_create_namespace("abcql_results_stale")
+
+--- "just now", "40s ago", "2 min ago", "3 h ago", or the date
+--- @param time integer|nil os.time() of the event
+--- @return string|nil
+local function time_ago(time)
+  if not time then
+    return nil
+  end
+  local seconds = os.time() - time
+  if seconds < 5 then
+    return "just now"
+  elseif seconds < 60 then
+    return string.format("%ds ago", seconds)
+  elseif seconds < 3600 then
+    return string.format("%d min ago", math.floor(seconds / 60))
+  elseif seconds < 86400 then
+    return string.format("%d h ago", math.floor(seconds / 3600))
+  end
+  return os.date("%Y-%m-%d", time)
+end
+
+--- What the results buffer shows now, for the label over it while a query runs:
+--- "previous result · 10 rows · 2 min ago" (nil when nothing was shown yet)
+--- @return string|nil
+local function stale_label()
+  local opts = state.display_opts
+  if not opts then
+    return nil
+  end
+  local parts = { "previous result" }
+  local results = state.current_results
+  if results == nil then
+    parts[1] = "previous error"
+  elseif results.query_type == "write" then
+    table.insert(parts, require("abcql.ui.format").format_number(results.affected_rows or 0) .. " affected")
+  else
+    local count = #(results.rows or {})
+    table.insert(parts, require("abcql.ui.format").format_number(count) .. (count == 1 and " row" or " rows"))
+  end
+  table.insert(parts, time_ago(opts.executed_at))
+  return table.concat(parts, " · ")
+end
+
+--- Dim everything in the results buffer (the previous result) until the next render
+--- @param buf number
+local function dim_results(buf)
+  vim.api.nvim_buf_clear_namespace(buf, STALE_NS, 0, -1)
+  local count = vim.api.nvim_buf_line_count(buf)
+  -- Above the table's own highlights (priority 100), so the whole result greys out
+  pcall(vim.api.nvim_buf_set_extmark, buf, STALE_NS, 0, 0, {
+    end_row = count,
+    end_col = 0,
+    hl_group = "AbcqlStale",
+    hl_eol = true,
+    priority = 200,
+  })
+end
+
+--- Show the running indicator: a "⟳ running 3.2s" chip in the results winbar with the cancel
+--- key, and the previous result dimmed under it (labelled on the right of the winbar)
 --- @param query string
 --- @param datasource Datasource
 function UI.set_running(query, datasource)
@@ -1794,14 +1947,20 @@ function UI.set_running(query, datasource)
   UI.show_results()
   stop_running_timer()
 
+  local label = stale_label()
+  if label and state.results_buf and vim.api.nvim_buf_is_valid(state.results_buf) then
+    dim_results(state.results_buf)
+  end
+
   local started = vim.uv.hrtime()
   local opts = { query = query, datasource = datasource }
   local function refresh()
     local elapsed = (vim.uv.hrtime() - started) / 1e6
     update_results_winbar(opts, {
       status = "running",
-      main = { { "running… " .. format_duration(elapsed), "AbcqlRunning" } },
-      note = { "<C-c> cancel", "AbcqlFooter" },
+      main = { { "running " .. format_duration(elapsed), "AbcqlRunning" } },
+      stale = label and { label, "AbcqlHint" } or nil,
+      note = { { "<C-c>", "AbcqlHintKey" }, { " cancel", "AbcqlHint" } },
     })
     vim.cmd("redrawstatus")
   end
@@ -1858,6 +2017,236 @@ local function numeric_alignment(rows, count)
   return aligns
 end
 
+--- Word-wrap a message to `width` display columns (a word longer than that keeps its own line)
+--- @param text string
+--- @param width number
+--- @return string[]
+local function wrap_text(text, width)
+  local out = {}
+  for _, line in ipairs(vim.split(text, "\n")) do
+    if vim.fn.strdisplaywidth(line) <= width then
+      table.insert(out, line)
+    else
+      local current = ""
+      for word in line:gmatch("%S+") do
+        if current == "" then
+          current = word
+        elseif vim.fn.strdisplaywidth(current) + 1 + vim.fn.strdisplaywidth(word) <= width then
+          current = current .. " " .. word
+        else
+          table.insert(out, current)
+          current = word
+        end
+      end
+      if current ~= "" then
+        table.insert(out, current)
+      end
+    end
+  end
+  return out
+end
+
+--- Lines with highlights for the results buffer: each line a list of { text, group } parts
+---@alias abcql.ui.RichLine { [1]: string, [2]: string|nil }[]
+
+--- Write rich lines to the results buffer, with their highlights
+--- @param buf number
+--- @param rich abcql.ui.RichLine[]
+local function set_rich_lines(buf, rich)
+  local lines, marks = {}, {}
+  for i, parts in ipairs(rich) do
+    local text = ""
+    for _, part in ipairs(parts) do
+      if part[2] then
+        table.insert(marks, { i - 1, part[2], #text, #text + #part[1] })
+      end
+      text = text .. part[1]
+    end
+    lines[i] = text
+  end
+  set_results_lines(buf, lines)
+  local highlights = require("abcql.ui.highlights")
+  for _, m in ipairs(marks) do
+    highlights.add(buf, m[2], m[1], m[3], m[4])
+  end
+end
+
+--- Key hints line: " gd go to statement · o Output (SQL as sent) · <C-o> previous result"
+--- @param hints { [1]: string, [2]: string }[] Key and what it does
+--- @return abcql.ui.RichLine
+local function hint_line(hints)
+  local parts = { { " " } }
+  for i, h in ipairs(hints) do
+    if i > 1 then
+      table.insert(parts, { " · ", "AbcqlHint" })
+    end
+    table.insert(parts, { h[1], "AbcqlHintKey" })
+    table.insert(parts, { " " .. h[2], "AbcqlHint" })
+  end
+  return parts
+end
+
+--- Where an error points in the editor: the 0-based buffer line and byte column, the bytes it
+--- covers, and whether that is the error's own position (else it is where the statement starts)
+--- @param location abcql.UI.Location
+--- @param message string
+--- @return { line: number, col: number, length: number, exact: boolean }
+local function error_position(location, message)
+  local spot = require("abcql.db.errors").locate(message, location.text)
+  if not spot then
+    return { line = location.line - 1, col = location.col, length = 1, exact = false }
+  end
+  return {
+    line = location.line - 1 + spot.line,
+    col = (spot.line == 0 and location.col or 0) + spot.col,
+    length = spot.length,
+    exact = true,
+  }
+end
+
+--- Render an error: its message as one bold line, where it points in the editor with the
+--- source line (and a caret under the spot, when the message says where), then the keys
+--- @param buf number
+--- @param err string
+--- @param opts abcql.UI.DisplayOpts
+local function render_error(buf, err, opts)
+  local parsed = require("abcql.db.errors").parse(err)
+  local width = math.max((results_width() or 80) - 2, 40)
+  local message_lines = wrap_text(parsed.message, width)
+
+  local rich = { {} }
+  for i, line in ipairs(message_lines) do
+    table.insert(rich, { { " " .. line, i == 1 and "AbcqlErrorTitle" or "AbcqlError" } })
+  end
+
+  local location = opts.location
+  local hints = {}
+  if location and vim.api.nvim_buf_is_valid(location.bufnr) then
+    local pos = error_position(location, parsed.message)
+    local source = vim.api.nvim_buf_get_lines(location.bufnr, pos.line, pos.line + 1, false)[1]
+    if source then
+      local name = vim.api.nvim_buf_get_name(location.bufnr)
+      name = name ~= "" and vim.fn.fnamemodify(name, ":~:.") or "[No Name]"
+      local where = string.format(" %s:%d:%d   ", name, pos.line + 1, pos.col + 1)
+      -- The source line without its indentation, so the caret stays near the location
+      local indent = #source:match("^%s*")
+      local shown = source:sub(indent + 1)
+      table.insert(rich, {})
+      table.insert(rich, { { where, "AbcqlHint" }, { shown } })
+      if pos.exact and pos.col >= indent then
+        local before = vim.fn.strdisplaywidth(where) + vim.fn.strdisplaywidth(source:sub(indent + 1, pos.col))
+        local span = math.max(vim.fn.strdisplaywidth(source:sub(pos.col + 1, pos.col + pos.length)), 1)
+        table.insert(rich, { { string.rep(" ", before) }, { string.rep("^", span), "AbcqlError" } })
+      end
+      state.error_spot = { line = pos.line, col = pos.col }
+      require("abcql.ui.status").error_at(
+        location.bufnr,
+        pos.line,
+        pos.col,
+        math.min(pos.col + pos.length, #source),
+        parsed.message
+      )
+      table.insert(hints, { "gd", "go to statement" })
+    end
+  end
+  table.insert(hints, { "o", "Output (SQL as sent)" })
+  table.insert(hints, { "<C-o>", "previous result" })
+  table.insert(rich, {})
+  table.insert(rich, hint_line(hints))
+
+  set_rich_lines(buf, rich)
+  local chip = parsed.code
+      and string.format("Error %d%s", parsed.code, parsed.sqlstate and (" (" .. parsed.sqlstate .. ")") or "")
+    or "error"
+  show_outcome(
+    opts,
+    { status = "error", main = { { chip, "AbcqlError" } } },
+    "AbcqlError",
+    vim.list_extend({ "error:" }, vim.split(err, "\n"))
+  )
+end
+
+--- Glyph and group of a warning, by its level (Note, Warning, Error)
+local WARNING_GLYPHS = {
+  Note = { "ℹ", "AbcqlHint" },
+  Error = { "✗", "AbcqlError" },
+}
+
+--- Render a write's outcome: the affected count, each warning on its own line, and (in a
+--- persistent session) whether a transaction is open
+--- @param buf number
+--- @param results QueryResult
+--- @param opts abcql.UI.DisplayOpts
+local function render_write(buf, results, opts)
+  local format = require("abcql.ui.format")
+  local affected = results.affected_rows or 0
+  local rich = { {} }
+
+  local title = {
+    {
+      " " .. format.format_number(affected) .. (affected == 1 and " row" or " rows") .. " affected",
+      "AbcqlSuccessTitle",
+    },
+  }
+  local matched, changed = results.matched_rows or 0, results.changed_rows or 0
+  if matched > 0 and (matched ~= affected or changed ~= affected) then
+    local counts =
+      string.format("  %s matched · %s changed", format.format_number(matched), format.format_number(changed))
+    table.insert(title, { counts, "AbcqlHint" })
+  end
+  table.insert(rich, title)
+
+  local warnings = results.warnings or 0
+  local list = type(results.warning_list) == "table" and results.warning_list or {}
+  if #list > 0 then
+    table.insert(rich, {})
+  end
+  for _, w in ipairs(list) do
+    local glyph = WARNING_GLYPHS[w.level] or { "⚠", "AbcqlWarning" }
+    table.insert(rich, {
+      { " " .. glyph[1] .. " " .. tostring(w.code or ""), glyph[2] },
+      { "  " .. tostring(w.message or ""), "AbcqlHint" },
+    })
+  end
+  if warnings > #list and #list > 0 then
+    table.insert(rich, { { string.format("   … and %d more", warnings - #list), "AbcqlHint" } })
+  end
+
+  -- Only for the live result: a replayed one says nothing about the session now
+  local bufnr = opts.location and opts.location.bufnr or state.editor_buf
+  if not opts.history_position and opts.datasource and bufnr then
+    local ok, open = pcall(require("abcql.db.session").in_transaction, bufnr, opts.datasource)
+    if ok and open then
+      table.insert(rich, {})
+      table.insert(rich, {
+        { " " },
+        { "●", "AbcqlWarning" },
+        { " transaction open — ", "AbcqlHint" },
+        { ":AbcqlTransactionCommit", "AbcqlHintKey" },
+        { " / ", "AbcqlHint" },
+        { ":AbcqlTransactionRollback", "AbcqlHintKey" },
+      })
+    end
+  end
+
+  set_rich_lines(buf, rich)
+  local duration = results.duration_ms and format_duration(results.duration_ms) or nil
+  local chips = {}
+  if warnings > 0 then
+    table.insert(chips, {
+      glyph = "⚠",
+      glyph_group = "AbcqlWarning",
+      text = format.format_number(warnings) .. (warnings == 1 and " warning" or " warnings"),
+    })
+  end
+  show_outcome(opts, {
+    status = "ok",
+    main = { { format.format_number(affected) .. " affected", "AbcqlSuccess" } },
+    chips = chips,
+    duration = duration and { duration, "AbcqlDuration" } or nil,
+  }, "AbcqlSuccess")
+end
+
 --- Render a result (or error string) into the results buffer, through state.current_view for tables.
 --- Updates the table geometry (current_widths, table_top_line, visible_rows) but not which result
 --- is current.
@@ -1872,6 +2261,8 @@ local function render(buf, results, opts, keep_position)
 
   local lines = {}
 
+  vim.api.nvim_buf_clear_namespace(buf, STALE_NS, 0, -1)
+  state.error_spot = nil
   state.table_top_line = nil
   state.current_layout = nil
   state.visible_rows = nil
@@ -1882,79 +2273,13 @@ local function render(buf, results, opts, keep_position)
 
   -- Handle error messages (when results is a string)
   if type(results) == "string" then
-    table.insert(lines, "")
-    table.insert(lines, " ✖ Query execution failed")
-    table.insert(lines, "")
-
-    local max_width = 80
-    for _, line in ipairs(vim.split(results, "\n")) do
-      if #line <= max_width then
-        table.insert(lines, " " .. line)
-      else
-        -- Simple word wrapping
-        local current_line = ""
-        for word in line:gmatch("%S+") do
-          if #current_line + #word + 1 <= max_width then
-            current_line = current_line .. (current_line == "" and "" or " ") .. word
-          else
-            if current_line ~= "" then
-              table.insert(lines, " " .. current_line)
-            end
-            current_line = word
-          end
-        end
-        if current_line ~= "" then
-          table.insert(lines, " " .. current_line)
-        end
-      end
-    end
-
-    table.insert(lines, "")
-
-    set_results_lines(buf, lines)
-    highlights.apply_error_highlights(buf, 0, #lines)
-    show_outcome(
-      opts,
-      { status = "error", main = { { "error", "AbcqlError" } } },
-      "AbcqlError",
-      vim.list_extend({ "error:" }, vim.split(results, "\n"))
-    )
+    render_error(buf, results, opts)
     return
   end
 
   -- Handle write queries (INSERT, UPDATE, DELETE)
   if results.query_type == "write" then
-    table.insert(lines, "")
-    table.insert(lines, " ✓ Query executed successfully")
-    table.insert(lines, "")
-
-    local affected = results.affected_rows or 0
-    local summary_parts = {}
-
-    if results.matched_rows and results.matched_rows > 0 then
-      table.insert(summary_parts, string.format("%d matched", results.matched_rows))
-      table.insert(summary_parts, string.format("%d changed", results.changed_rows or 0))
-    else
-      local row_word = affected == 1 and "row" or "rows"
-      table.insert(summary_parts, string.format("%d %s affected", affected, row_word))
-    end
-
-    if results.warnings and results.warnings > 0 then
-      table.insert(summary_parts, string.format("%d warnings", results.warnings))
-    end
-
-    local duration = results.duration_ms and format_duration(results.duration_ms) or nil
-    local summary = table.concat(summary_parts, " • ")
-    table.insert(lines, " " .. summary .. (duration and (" • " .. duration) or ""))
-    table.insert(lines, "")
-
-    set_results_lines(buf, lines)
-    highlights.apply_write_highlights(buf, 0, #lines)
-    show_outcome(opts, {
-      status = "ok",
-      main = { { summary, "AbcqlSuccess" } },
-      duration = duration and { duration, "AbcqlDuration" } or nil,
-    }, "AbcqlSuccess")
+    render_write(buf, results, opts)
     return
   end
 
@@ -2134,6 +2459,18 @@ function UI.display(results, results_title, opts)
   state.display_opts = opts
 
   render(buf, results, opts)
+end
+
+--- Re-render a live write result (its "transaction open" line), unless a query is running
+function UI.refresh_write()
+  local results = state.current_results
+  local opts = state.display_opts
+  if state.running_timer or not (results and opts) or results.query_type ~= "write" or opts.history_position then
+    return
+  end
+  if state.results_buf and vim.api.nvim_buf_is_valid(state.results_buf) then
+    render(state.results_buf, results, opts)
+  end
 end
 
 --- Re-render the displayed result after its view (sort/filter) changed, keeping the cursor on

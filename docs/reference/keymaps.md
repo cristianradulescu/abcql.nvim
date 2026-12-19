@@ -9,7 +9,7 @@ tree. The `<leader>S…` mappings used in these docs come from the
 | Key | Action |
 |---|---|
 | `o` | Switch between the Result and Output tabs |
-| `K` / `<CR>` | Full cell value in a float (`y` yanks it), plus the referenced row for a foreign key |
+| `K` / `<CR>` | Full cell value in a float (`y` yanks it, `gf` follows the key), plus the referenced row for a foreign key |
 | `yc` / `yr` / `yC` | Copy the cell / row / column in a chosen export format |
 | `<Tab>` / `<S-Tab>` | Next / previous cell |
 | `gf` | Follow the cell's foreign key |
@@ -19,6 +19,7 @@ tree. The `<leader>S…` mappings used in these docs come from the
 | `F` / `X` | Remove the last filter / clear filters and sort |
 | `<C-o>` / `<C-i>`, `[h` / `]h` | Older / newer history entry |
 | `<C-c>` | Cancel the running query |
+| `gd` | Go to the statement in the editor (for an error, where it points) |
 | `g?` | Key legend |
 
 ## Datasource tree

@@ -29,7 +29,10 @@ vim.api.nvim_set_hl(0, "AbcqlNull", { fg = "#7f849c", italic = true })
 | `AbcqlFooter` | `Comment` | Summary text |
 | `AbcqlRowCount` | `Number` | Row count |
 | `AbcqlDuration` | `String` | Duration |
-| `AbcqlSuccess` / `AbcqlError` / `AbcqlWarning` | `DiagnosticOk` / `DiagnosticError` / `DiagnosticWarn` | Outcome messages |
+| `AbcqlSuccess` / `AbcqlError` / `AbcqlWarning` | `DiagnosticOk` / `DiagnosticError` / `DiagnosticWarn` | Outcome messages, the warnings chip and lines |
+| `AbcqlSuccessTitle` / `AbcqlErrorTitle` | `DiagnosticOk` / `DiagnosticError` colour, bold | `N rows affected`; the error message's first line |
+| `AbcqlStale` | `Comment` | The previous result, dimmed while a query runs |
+| `AbcqlHint` / `AbcqlHintKey` | `Comment` / `Special` | Dim hint lines (filter, error location, keys) and the keys in them |
 | `AbcqlQueryLabel` | `Title` | Labels in the Output tab |
 
 ## Winbars
@@ -43,14 +46,15 @@ vim.api.nvim_set_hl(0, "AbcqlNull", { fg = "#7f849c", italic = true })
 | `AbcqlTransaction` | `ErrorMsg` | `● TX open` chip on the editor winbar |
 | `AbcqlChip` | `CursorLine` | Background of the results winbar chips. Text inside a chip uses `AbcqlChip<Name>`, derived from `Abcql<Name>`'s colour on this background (re-derived after `:colorscheme`) |
 | `AbcqlRunning` | `DiagnosticInfo` | Running timer |
+| `AbcqlHistory` | `Special` | `↶` of the history chip |
 | `AbcqlTruncated` | `DiagnosticWarn` | `auto LIMIT` / `max_rows` hint when the result may be partial |
 
 ## Run markers (editor)
 
 | Group | Default | Used for |
 |---|---|---|
-| `AbcqlRunOkSign` / `AbcqlRunErrorSign` | `DiagnosticOk` / `DiagnosticError` | `run_marker = "sign"`: sign-column bar and line numbers |
-| `AbcqlRunOk` / `AbcqlRunError` | `DiffAdd` / `DiffDelete` | `run_marker = "line"`: line background |
+| `AbcqlRunOkSign` / `AbcqlRunErrorSign` / `AbcqlRunRunningSign` | `DiagnosticOk` / `DiagnosticError` / `DiagnosticInfo` | `run_marker = "sign"`: sign-column bar and line numbers |
+| `AbcqlRunOk` / `AbcqlRunError` / `AbcqlRunRunning` | `DiffAdd` / `DiffDelete` / `DiffChange` | `run_marker = "line"`: line background |
 
 ## Tree
 

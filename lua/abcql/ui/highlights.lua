@@ -35,6 +35,13 @@ function M.add(buf, group, line, col_start, col_end)
   pcall(vim.api.nvim_buf_set_extmark, buf, M.ns, line, col_start, opts)
 end
 
+--- Foreground colour of a highlight group (links followed), nil when it has none
+--- @param group string
+--- @return number|nil
+local function fg_of(group)
+  return vim.api.nvim_get_hl(0, { name = group, link = false }).fg
+end
+
 --- Define highlight groups with sensible defaults
 --- These link to existing highlight groups so they adapt to the user's colorscheme
 function M.setup()
@@ -79,6 +86,13 @@ function M.setup()
   -- Status indicators
   vim.api.nvim_set_hl(0, "AbcqlSuccess", { link = "DiagnosticOk", default = true })
   vim.api.nvim_set_hl(0, "AbcqlError", { link = "DiagnosticError", default = true })
+  -- The first line of an error, and the "N rows affected" line of a write
+  vim.api.nvim_set_hl(0, "AbcqlErrorTitle", { fg = fg_of("DiagnosticError"), bold = true, default = true })
+  vim.api.nvim_set_hl(0, "AbcqlSuccessTitle", { fg = fg_of("DiagnosticOk"), bold = true, default = true })
+  -- The previous result, dimmed while a query runs
+  vim.api.nvim_set_hl(0, "AbcqlStale", { link = "Comment", default = true })
+  -- The ↶ of the history chip
+  vim.api.nvim_set_hl(0, "AbcqlHistory", { link = "Special", default = true })
 
   -- Background of the last executed statement in the editor
   vim.api.nvim_set_hl(0, "AbcqlRunOk", { link = "DiffAdd", default = true })
@@ -86,6 +100,9 @@ function M.setup()
   -- Sign-column bar and line number of the last executed statement (ui.run_marker = "sign")
   vim.api.nvim_set_hl(0, "AbcqlRunOkSign", { link = "DiagnosticOk", default = true })
   vim.api.nvim_set_hl(0, "AbcqlRunErrorSign", { link = "DiagnosticError", default = true })
+  -- The statement that is running (blue bar, or with ui.run_marker = "line" a background)
+  vim.api.nvim_set_hl(0, "AbcqlRunRunning", { link = "DiffChange", default = true })
+  vim.api.nvim_set_hl(0, "AbcqlRunRunningSign", { link = "DiagnosticInfo", default = true })
   vim.api.nvim_set_hl(0, "AbcqlWarning", { link = "DiagnosticWarn", default = true })
 
   -- History query display
@@ -400,30 +417,6 @@ function M.add_virtual_lines(buf, line, virt_lines)
     virt_lines = virt_lines,
     virt_lines_overflow = "scroll",
   })
-end
-
---- Apply highlights for error display
---- @param buf number Buffer ID
---- @param start_line number Starting line (0-indexed)
---- @param end_line number Ending line (0-indexed, exclusive)
-function M.apply_error_highlights(buf, start_line, end_line)
-  for line = start_line, end_line - 1 do
-    M.add(buf, "AbcqlError", line, 0, -1)
-  end
-end
-
---- Apply highlights for write query results (INSERT, UPDATE, DELETE)
---- @param buf number Buffer ID
---- @param start_line number Starting line (0-indexed)
---- @param end_line number Ending line (0-indexed, exclusive)
-function M.apply_write_highlights(buf, start_line, end_line)
-  -- First non-empty line is the success message
-  M.add(buf, "AbcqlSuccess", start_line + 1, 0, -1)
-
-  -- Rest is metadata
-  for line = start_line + 2, end_line - 1 do
-    M.add(buf, "AbcqlFooter", line, 0, -1)
-  end
 end
 
 --- Apply highlights for footer (row count, duration)

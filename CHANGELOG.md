@@ -20,7 +20,8 @@ breaking change.
   `LineNr`); the numbers follow the rows as shown, after sorting and filtering. `ui.row_numbers =
   false` turns it off.
 - Dates and datetimes in results have their own highlight group, `AbcqlDate` (links to `Type`).
-- The results winbar shows a ✓ / ✗ / ● status glyph for success, error and a running query.
+- The results winbar shows a ✓ / ✗ / ⟳ status glyph for success, error and a running query
+  (`⟳ running 3.2s`, with `<C-c> cancel` on the right).
 - Results winbar chips (`AbcqlChip` background): a status chip (glyph and row count, `12/1,000`
   when a filter hides rows), one chip per filter (`≈ name = 'a'`, `≈ name ~ 'text'`) and one for
   the sort (`▲ total`). On the right: the datasource, `auto LIMIT`, the duration. In a narrow
@@ -29,9 +30,29 @@ breaking change.
   of each filtered one (`AbcqlFilterMark`).
 - Under a filtered table, a dim line says how many rows the filter hides and which keys undo it
   (`F` drops the last filter, `X` clears all).
+- Errors in the results panel: the server's code in the status chip (`✗ Error 1327 (42000)`), the
+  message on one bold line (`AbcqlErrorTitle`), then `file:line:col` with the source line and a
+  `^` under the spot when the message says where (MySQL's `near '…' at line N`, or a reported
+  name that occurs once in the statement). The error is also set as a diagnostic on that editor
+  line until the next run, and `gd` in the results panel jumps to it (to the statement, for other
+  results).
+- Writes list each warning MySQL reported (`⚠ 1265  Data truncated …`) with a `⚠ N warnings`
+  chip; `abcql-backend` reads `SHOW WARNINGS` after a write on the same connection and returns
+  them as `warning_list` (`warnings` was always 0 before). A persistent session's open transaction
+  is noted under the result, with the commit/rollback commands.
+- While a query runs the previous result stays on screen, dimmed (`AbcqlStale`), and the winbar
+  says what it is (`previous result · 10 rows · 2 min ago`); a blue bar marks the running
+  statement (`AbcqlRunRunningSign`, or `AbcqlRunRunning` with `ui.run_marker = "line"`).
+- A history entry's position is a chip, `↶ history 3/36` (`AbcqlHistory`).
 
 ### Changed
 
+- The cell popup (`K`) is sized to its content instead of a fixed 80×20; a short value goes in
+  the title (`dept_no = d009`) and the referenced row of a foreign key then takes its body. Its
+  keys are in the footer, and `gf` in it follows the key.
+- A write's result reads `3 rows affected` in bold, without the `✓ Query executed successfully`
+  line; the status chip reads `✓ 3 affected`. Errors no longer start with `✖ Query execution
+  failed`.
 - `ui.tree_width` accepts a fraction of the screen width (below 1), like `ui.results_height`, and
   defaults to `0.3` (was 30 columns). A value of 1 or more is still a number of columns.
 - The datasource tree right-aligns its metadata in one dim column (`AbcqlTreeMeta`): counts

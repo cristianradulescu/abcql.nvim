@@ -51,6 +51,8 @@ up to date when a feature lands, changes scope or is dropped.
 | Table with type highlighting, row numbers, sticky header | ✅ | `minimal` / `boxed` styles |
 | Primary / foreign key marks in the results header | ❌ | The tree and `K` show them |
 | Result / Output tabs | ✅ | |
+| Error location (`file:line:col`, caret, editor diagnostic, `gd`) | 🟡 | Exact spot only when the message names one: MySQL's `near '…'`, or a name occurring once in the statement |
+| Write warnings | 🟡 | MySQL (`SHOW WARNINGS` after writes, first 100); not for reads, none on SQLite |
 | Cell popup, yank cell / row / column | ✅ | |
 | Client-side sort and filter | ✅ | Loaded rows only |
 | Follow foreign keys (`gf`), FK preview in `K` | ✅ | Needs the schema cache. Matches columns by name |

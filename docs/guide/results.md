@@ -7,7 +7,7 @@ The results panel opens below the editor when a query runs. `:AbcqlResultsToggle
 
 `o` switches between the two tabs:
 
-- **Result**: the table, the affected-rows message, or the error.
+- **Result**: the table, the affected-rows message, or the error (see [Outcomes](#outcomes)).
 - **Output**: the SQL as it was sent to the server (including an added `LIMIT`), with the
   datasource, when it ran, and the outcome (row count, duration, the full error).
 
@@ -17,14 +17,34 @@ Running a query, or moving through history, always shows the Result tab.
 
 The results winbar shows the Result / Output tabs, then chips:
 
-- the status chip: ✓ / ✗ / ● and the row count (`✓ 1,000 rows`, or `✓ 12/1,000` when a filter
-  hides rows), `error`, or the running timer;
+- the status chip: ✓ / ✗ / ⟳ and the row count (`✓ 1,000 rows`, or `✓ 12/1,000` when a filter
+  hides rows), the affected count (`✓ 3 affected`), the error code (`✗ Error 1327 (42000)`), or
+  the running timer (`⟳ running 3.2s`);
+- `⚠ N warnings` after a write that left warnings;
+- `↶ history 3/36` while you look at a history entry, so a replayed result can't be taken for a
+  fresh one;
 - one chip per filter (`≈ name = 'a'`, `≈ name ~ 'text'`, `≈ ~ 'text'` for any column), in the
   order they were added;
 - the sort (`▲ total`).
 
 On the right: the datasource and database, `auto LIMIT N`, the duration and a `g? keys` reminder.
-When the window is narrow the datasource is dropped first, then the duration; the chips stay.
+While a query runs: `<C-c> cancel`, and what the dimmed result under it is (`previous result · 10
+rows · 2 min ago`). When the window is narrow the datasource is dropped first, then that label,
+then the duration; the chips stay.
+
+## Outcomes
+
+- **Error.** The message on one bold line, then where it happened: `queries.sql:27:7` and the
+  source line, with a `^` under the spot when the message says where (MySQL's `near '…' at line
+  N`, or an unknown column or table, an undeclared variable, a missing function, when that name
+  occurs once in the statement). Without one, the location is where the statement starts. The
+  error also goes on that editor line as a diagnostic (shown at the end of the line), until the
+  next run. `gd` jumps there.
+- **Running.** The previous result stays, dimmed, until the new one arrives; a blue bar marks the
+  running statement in the sign column.
+- **Write.** `N rows affected`, then one line per warning MySQL reported (`⚠ 1265  Data truncated
+  for column 'gender' at row 2`, up to 100), and, in a [persistent session](/guide/sessions) with
+  a transaction open, `● transaction open — :AbcqlTransactionCommit / :AbcqlTransactionRollback`.
 
 ## Table display
 
@@ -44,7 +64,7 @@ When the window is narrow the datasource is dropped first, then the duration; th
 | Key | Action |
 |---|---|
 | `o` | Switch between the Result and Output tabs |
-| `K` / `<CR>` | Show the full cell value in a float (`y` yanks it). For a foreign-key cell the referenced row is shown too |
+| `K` / `<CR>` | Show the full cell value in a float sized to it (`y` yanks it, `gf` follows the key, keys in its footer). A short value goes in the title (`dept_no = d009`). For a foreign-key cell the referenced row is shown too |
 | `yc` / `yr` / `yC` | Yank the cell / row / column: asks for an export format and copies the result to the clipboard |
 | `<Tab>` / `<S-Tab>` | Next / previous cell |
 | `gf` | Follow the cell's foreign key (run a query for the referenced row) |
@@ -54,6 +74,7 @@ When the window is narrow the datasource is dropped first, then the duration; th
 | `F` / `X` | Remove the last filter / clear all filters and the sort |
 | `<C-o>` / `<C-i>`, `[h` / `]h` | Older / newer history entry |
 | `<C-c>` | Cancel the running query |
+| `gd` | Go to the statement in the editor (for an error, where it points) |
 | `g?` | Show this list in a float |
 
 ## Sorting and filtering

@@ -268,6 +268,119 @@ describe("UI", function()
     end)
   end)
 
+  describe("error state", function()
+    it("puts the error code in the status chip and the message on one bold line", function()
+      UI.open()
+      UI.display("Error 1146 (42S02): Table 'shop.nope' doesn't exist", nil, { query = "select 1 from nope" })
+      assert.is_not_nil(plain_winbar():find("✗ Error 1146 (42S02)", 1, true))
+      local lines = results_lines()
+      assert.are.equal(" Table 'shop.nope' doesn't exist", lines[2])
+      -- No statement in a buffer: no location, no gd
+      assert.is_nil(table.concat(lines, "\n"):find("gd", 1, true))
+      assert.is_not_nil(lines[#lines]:find("<C-o> previous result", 1, true))
+    end)
+
+    it("shows where the error points with a caret, and puts it on the editor line", function()
+      local buf = vim.api.nvim_get_current_buf()
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "select 1;", "SELECT *", "  FROM t", "  LIMIT z;" })
+      UI.open()
+      UI.display("Error 1327 (42000): Undeclared variable: z", nil, {
+        query = "SELECT *\n  FROM t\n  LIMIT z",
+        location = { bufnr = buf, line = 2, col = 0, text = "SELECT *\n  FROM t\n  LIMIT z" },
+      })
+      local lines = results_lines()
+      -- The buffer has no name
+      local where = "[No Name]"
+      local i = vim.fn.index(lines, " " .. where .. ":4:9   LIMIT z;") + 1
+      assert.is_true(i > 0, vim.inspect(lines))
+      assert.are.equal(string.rep(" ", #(" " .. where .. ":4:9   LIMIT ")) .. "^", lines[i + 1])
+      assert.is_not_nil(lines[#lines]:find("gd go to statement", 1, true))
+
+      local diagnostics = vim.diagnostic.get(buf, { namespace = require("abcql.ui.status").diagnostic_ns })
+      assert.are.equal(1, #diagnostics)
+      assert.are.same({ 3, 8, "Undeclared variable: z" }, {
+        diagnostics[1].lnum,
+        diagnostics[1].col,
+        diagnostics[1].message,
+      })
+      require("abcql.ui.status").clear()
+    end)
+
+    it("gd jumps to where the error points", function()
+      local buf = vim.api.nvim_get_current_buf()
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "select 1;", "select zz from t;" })
+      UI.open()
+      UI.display("Error 1054 (42S22): Unknown column 'zz' in 'field list'", nil, {
+        location = { bufnr = buf, line = 2, col = 0, text = "select zz from t" },
+      })
+      local results_buf = vim.fn.bufnr("[abcql] Query Results")
+      vim.api.nvim_set_current_win(vim.fn.bufwinid(results_buf))
+      vim.fn.maparg("gd", "n", false, true).callback()
+      assert.are.equal(buf, vim.api.nvim_get_current_buf())
+      assert.are.same({ 2, 7 }, vim.api.nvim_win_get_cursor(0))
+      require("abcql.ui.status").clear()
+    end)
+  end)
+
+  describe("write state", function()
+    it("shows the affected count, a warnings chip and one line per warning", function()
+      UI.open()
+      UI.display({
+        query_type = "write",
+        headers = {},
+        rows = {},
+        row_count = 0,
+        affected_rows = 3,
+        matched_rows = 3,
+        changed_rows = 3,
+        warnings = 1,
+        warning_list = { { level = "Warning", code = 1265, message = "Data truncated for column 'gender' at row 2" } },
+        duration_ms = 4,
+      })
+      assert.is_not_nil(plain_winbar():find("✓ 3 affected", 1, true))
+      assert.is_not_nil(plain_winbar():find("⚠ 1 warning ", 1, true))
+      local lines = results_lines()
+      assert.are.equal(" 3 rows affected", lines[2])
+      assert.are.equal(" ⚠ 1265  Data truncated for column 'gender' at row 2", lines[4])
+    end)
+
+    it("puts a replayed result's history position in its own chip", function()
+      UI.open()
+      UI.display(
+        { query_type = "write", headers = {}, rows = {}, row_count = 0, affected_rows = 1 },
+        nil,
+        { history_position = "history 3/36" }
+      )
+      assert.is_not_nil(results_winbar():find("%#AbcqlChipHistory#↶%#AbcqlChip# history 3/36", 1, true))
+    end)
+  end)
+
+  describe("cell popup", function()
+    it("is sized to its content, with a short value in the title and the keys in the footer", function()
+      UI.open()
+      UI.display({ headers = { "dept_no" }, rows = { { "d009" } }, row_count = 1 })
+      local results_buf = vim.fn.bufnr("[abcql] Query Results")
+      local win = vim.fn.bufwinid(results_buf)
+      vim.api.nvim_set_current_win(win)
+      local lines = results_lines()
+      local row = vim.fn.match(lines, "d009") + 1
+      vim.api.nvim_win_set_cursor(win, { row, lines[row]:find("d009", 1, true) - 1 })
+      vim.fn.maparg("K", "n", false, true).callback()
+
+      local popup = vim.api.nvim_get_current_win()
+      assert.are_not.equal(win, popup)
+      local config = vim.api.nvim_win_get_config(popup)
+      assert.are.equal(" dept_no = d009 ", config.title[1][1])
+      local footer = table.concat(vim.tbl_map(function(c)
+        return c[1]
+      end, config.footer))
+      assert.are.equal(" gf open  y yank  q close ", footer)
+      assert.are.equal(vim.fn.strdisplaywidth(footer), config.width)
+      assert.are.equal(1, config.height)
+      vim.api.nvim_win_close(popup, true)
+    end)
+  end)
+
   describe("tabs", function()
     local function results_win()
       return vim.fn.bufwinid(vim.fn.bufnr("[abcql] Query Results"))
@@ -749,6 +862,26 @@ describe("UI", function()
       assert.is_not_nil(vim.wo[results_win].winbar:find("running", 1, true))
       assert.is_not_nil(vim.wo[results_win].winbar:find("g? keys", 1, true))
       assert.has_no.errors(UI.clear_running)
+    end)
+
+    it("dims the previous result and says what it is", function()
+      local columns = vim.o.columns
+      vim.o.columns = 200
+      UI.open()
+      UI.display({ headers = { "a" }, rows = { { "1" }, { "2" } }, row_count = 2 })
+      local ds = require("abcql.db").connectionRegistry:get_datasource("dev")
+      UI.set_running("select sleep(1)", ds)
+      assert.is_not_nil(plain_winbar():find("⟳ running ", 1, true))
+      assert.is_not_nil(plain_winbar():find("previous result · 2 rows · just now · <C-c> cancel", 1, true))
+      local buf = vim.fn.bufnr("[abcql] Query Results")
+      local stale = vim.api.nvim_create_namespace("abcql_results_stale")
+      local marks = vim.api.nvim_buf_get_extmarks(buf, stale, 0, -1, { details = true })
+      assert.are.equal(1, #marks)
+      assert.are.equal("AbcqlStale", marks[1][4].hl_group)
+
+      UI.display({ headers = { "a" }, rows = { { "3" } }, row_count = 1 })
+      assert.are.same({}, vim.api.nvim_buf_get_extmarks(buf, stale, 0, -1, {}))
+      vim.o.columns = columns
     end)
   end)
 

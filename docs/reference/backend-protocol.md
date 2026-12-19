@@ -50,7 +50,9 @@ Response for one statement:
 | `headers` | Column names |
 | `rows` | `[[string]]`. A SQL NULL cell holds the text `"NULL"` |
 | `nulls` | `[[row, col]]`, 0-based, for every SQL NULL cell. This is what tells NULL from the text `'NULL'` |
-| `row_count`, `affected_rows`, `matched_rows`, `changed_rows`, `warnings` | |
+| `row_count`, `affected_rows`, `matched_rows`, `changed_rows` | |
+| `warnings` | Number of warnings a write left (MySQL; always 0 for SQLite and reads) |
+| `warning_list` | `[{level, code, message}]`: the first 100 of them (MySQL's `SHOW WARNINGS`, read on the same connection right after the write). Omitted when there are none |
 | `truncated` | `true` when `max_rows` cut the result |
 | `duration_ms` | |
 | `error` | On failure |

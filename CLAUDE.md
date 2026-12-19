@@ -124,7 +124,7 @@ buffer: highlights, initial winbar).
 (`Backend.invoke`/`invoke_sync`) runs it via `vim.system`, writing a JSON request to stdin
 (`{engine, host, port, user, password, database, options, proxy, sql, timeout_ms}`) and reading a
 single JSON response from stdout (`{query_type, headers, rows, row_count, affected_rows, matched_rows,
-changed_rows, warnings, duration_ms}` on success, `{error}` on failure, always valid JSON either way).
+changed_rows, warnings, warning_list, duration_ms}` on success, `{error}` on failure, always valid JSON either way).
 No daemon, no connection pooling — same shell-per-query shape as before, but the backend holds a real
 `database/sql` + `go-sql-driver/mysql` connection instead of text-scraping the `mysql` CLI's output.
 SOCKS5 proxying is dialed natively in Go (`backend/proxy.go`, `golang.org/x/net/proxy`) rather than
@@ -420,7 +420,18 @@ the results window's winbar shows the Result/Output tabs, chips (status + row co
 filter, the sort; `highlights.chip_group` puts a group's colour on `AbcqlChip`'s background) and
 on the right datasource/db • auto LIMIT • duration, dropping the datasource then the duration when
 narrow (`build_results_winbar` gets the width; `WinResized` rebuilds it from `state.winbar_args`).
-The "rows hidden by the filter" hint is a virtual line (extmark), so it doesn't shift `state.table_top_line`. The results window shows one of two buffers: `results_buf` (Result tab, the
+The "rows hidden by the filter" hint is a virtual line (extmark), so it doesn't shift `state.table_top_line`.
+Errors and writes render as rich lines (`render_error`/`render_write`, `set_rich_lines`): an error is
+split by `abcql.db.errors` (`parse`: code/SQLSTATE/message from go-sql-driver's `Error N (S): ...`;
+`locate`: the spot from `near '...' at line N` or a reported name occurring once in the statement)
+and placed with `display_opts.location` (`{bufnr, line, col, text}`, where the statement as sent
+starts in the buffer; `Query.run` gets it as `opts.location`, batches from the failed statement),
+which also feeds `Status.error_at` (an editor diagnostic, `Status.diagnostic_ns`, cleared with the
+run marker) and `gd`. A write lists `warning_list`: after a write `runStatementCtx` calls the
+engine's `warnings` (`engine` in `exec.go`: `kindFor` + `warnings`; MySQL's `SHOW WARNINGS` on the
+same connection, so `runSQL` pins one even for a lone statement; capped at `maxWarnings`).
+`UI.set_running` dims the previous result (`STALE_NS`, cleared by `render`) and labels it in the
+winbar (`ResultsBar.stale`); `Status.running` marks the running statement blue. The results window shows one of two buffers: `results_buf` (Result tab, the
 table) or `output_buf` (Output tab: the SQL as sent — `display_opts.sent_query` — plus where/when it
 ran and the outcome, rendered by `render_output`). `show_results_tab` swaps them (lifting
 `winfixbuf` for the swap; the `BufEnter` guard accepts both), and `UI.display` always returns to

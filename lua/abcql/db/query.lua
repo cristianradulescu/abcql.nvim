@@ -9,7 +9,7 @@ local Status = require("abcql.ui.status")
 ---@class abcql.db.Query
 local Query = {}
 
----@alias QueryResult { headers: string[], rows: table[], row_count: number, query_type: string?, affected_rows: number?, matched_rows: number?, changed_rows: number?, warnings: number?, duration_ms: number?, truncated: boolean?, auto_limit: number?, typed_nulls: boolean?, rows_omitted: boolean? } -- a SQL NULL cell is vim.NIL (abcql.db.nulls)
+---@alias QueryResult { headers: string[], rows: table[], row_count: number, query_type: string?, affected_rows: number?, matched_rows: number?, changed_rows: number?, warnings: number?, warning_list: { level: string, code: number, message: string }[]?, duration_ms: number?, truncated: boolean?, auto_limit: number?, typed_nulls: boolean?, rows_omitted: boolean? } -- a SQL NULL cell is vim.NIL (abcql.db.nulls)
 
 --- Currently running query, if any
 --- @type { handle: table|nil, query: string, datasource: Datasource, started: number }|nil
@@ -29,6 +29,7 @@ local function to_query_result(response)
     matched_rows = response.matched_rows,
     changed_rows = response.changed_rows,
     warnings = response.warnings,
+    warning_list = response.warning_list,
     duration_ms = response.duration_ms,
     truncated = response.truncated == true,
   }, response.nulls)
@@ -337,7 +338,7 @@ end
 --- `opts.bufnr` is the buffer whose persistent session runs it (ignored for one-shot datasources).
 --- `opts.analysis` is the backend's analysis of `sql` when the caller already has it; it is used
 --- only when it is of exactly this text with this datasource's auto-LIMIT, else `sql` is analysed.
---- @param opts? { bufnr?: number, confirm?: boolean, dangerous_confirmed?: boolean, mark?: abcql.ui.StatusMark, analysis?: abcql.AnalyzedStatement, on_done?: fun(results: QueryResult|nil, err: string|nil) }
+--- @param opts? { bufnr?: number, confirm?: boolean, dangerous_confirmed?: boolean, mark?: abcql.ui.StatusMark, location?: abcql.UI.Location, analysis?: abcql.AnalyzedStatement, on_done?: fun(results: QueryResult|nil, err: string|nil) }
 function Query.run(sql, datasource, opts)
   opts = opts or {}
   local UI = require("abcql.ui")
@@ -421,6 +422,7 @@ function Query.run(sql, datasource, opts)
         sent_query = sent_sql,
         history_id = history_id,
         tables = stmt.tables,
+        location = opts.location,
       }
       if err then
         UI.display(err, nil, display_opts)
@@ -518,6 +520,14 @@ function Query.after_schema_change(stmt, datasource)
   end
 end
 
+--- Where an analysed statement of a buffer starts, for the results pane (error positions, gd)
+--- @param bufnr number
+--- @param stmt abcql.AnalyzedStatement Positioned in the buffer
+--- @return abcql.UI.Location
+local function location_of(bufnr, stmt)
+  return { bufnr = bufnr, line = stmt.start_line, col = stmt.start_col or 0, text = stmt.text }
+end
+
 --- Analyse SQL for a run from the current buffer; an error is reported and gives nil.
 --- @param request table See abcql.db.analysis.run
 --- @return abcql.Analysis|nil
@@ -533,7 +543,8 @@ end
 --- @param sql string
 --- @param stmt abcql.AnalyzedStatement|nil Its analysis (nil: there is nothing to run)
 --- @param mark? abcql.ui.StatusMark Lines to colour with the run status
-local function run_in_current_buffer(sql, stmt, mark)
+--- @param location? abcql.UI.Location Where `sql` starts in the buffer
+local function run_in_current_buffer(sql, stmt, mark, location)
   if not stmt then
     vim.notify("abcql: no query at cursor", vim.log.levels.WARN)
     return
@@ -543,7 +554,7 @@ local function run_in_current_buffer(sql, stmt, mark)
     if not datasource then
       return
     end
-    Query.run(sql, datasource, { mark = mark, bufnr = bufnr, analysis = stmt })
+    Query.run(sql, datasource, { mark = mark, location = location, bufnr = bufnr, analysis = stmt })
   end)
 end
 
@@ -575,7 +586,8 @@ function Query.execute_query_at_cursor()
   run_in_current_buffer(
     stmt and stmt.text or "",
     stmt,
-    stmt and { bufnr = bufnr, start_line = stmt.start_line, end_line = stmt.end_line }
+    stmt and { bufnr = bufnr, start_line = stmt.start_line, end_line = stmt.end_line },
+    stmt and location_of(bufnr, stmt)
   )
 end
 
@@ -594,7 +606,7 @@ function Query.execute_at_line(bufnr, line, datasource)
     return
   end
   local mark = { bufnr = bufnr, start_line = stmt.start_line, end_line = stmt.end_line }
-  Query.run(stmt.text, datasource, { mark = mark, bufnr = bufnr, analysis = stmt })
+  Query.run(stmt.text, datasource, { mark = mark, location = location_of(bufnr, stmt), bufnr = bufnr, analysis = stmt })
 end
 
 --- Run statements as one batch on a single backend connection, so session state
@@ -715,6 +727,7 @@ local function run_batch(bufnr, datasource, statements)
       sent_query = sent_batch,
       history_id = history_id,
       tables = shown and shown.tables or nil,
+      location = shown and location_of(bufnr, shown) or nil,
     })
 
     -- Without a failing statement any of them may have completed (a DDL one
@@ -849,11 +862,14 @@ function Query.execute_selection()
   local statements = analysis.statements
   if #statements <= 1 then
     -- One statement: the selection runs as written (leading comments included).
+    local first = vim.fn.getpos("'<")
+    -- A linewise selection starts at column 0; the leading blank lines aren't in `sql`
+    local col = vim.fn.visualmode() == "v" and blank_lines == 0 and first[3] - 1 or 0
     run_in_current_buffer(sql, statements[1], {
       bufnr = bufnr,
-      start_line = vim.fn.getpos("'<")[2],
+      start_line = first[2],
       end_line = vim.fn.getpos("'>")[2],
-    })
+    }, { bufnr = bufnr, line = first[2] + blank_lines, col = col, text = sql })
     return
   end
   -- Report buffer line numbers, not selection-relative ones.

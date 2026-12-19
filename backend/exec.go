@@ -48,26 +48,51 @@ func requestTimeout(req *Request) time.Duration {
 	return 30 * time.Second
 }
 
-// runSQL runs the request on an already opened db: a single statement on the
-// pool, or, when the request carries statements, a batch on one connection.
-func runSQL(db *sql.DB, req *Request, kindFor func(*sql.ColumnType) columnKind) (*Response, error) {
+// maxWarnings caps the warnings listed for one statement (MySQL keeps up to
+// max_error_count, 1024 by default); Response.Warnings still counts them all.
+const maxWarnings = 100
+
+// engine is what the statement runners need to know about a database engine.
+type engine struct {
+	// kindFor tells the formatter which columns are binary, BIT or DATE.
+	kindFor func(*sql.ColumnType) columnKind
+	// warnings reads the warnings the last statement left on conn (nil: the
+	// engine has none to report). It runs right after a write, on the same
+	// connection, and gives nil when they can't be read: warnings are extra
+	// information, never a reason to fail a statement that succeeded.
+	warnings func(ctx context.Context, conn execer) []Warning
+}
+
+// runSQL runs the request on an already opened db: a single statement or,
+// when the request carries statements, a batch, either way on one connection
+// taken from the pool (a write's warnings are read on the connection that ran
+// it).
+func runSQL(db *sql.DB, req *Request, eng engine) (*Response, error) {
 	if len(req.Statements) > 0 {
-		return runBatch(db, req, kindFor)
+		return runBatch(db, req, eng)
 	}
-	return runStatement(db, req.SQL, int(req.MaxRows), requestTimeout(req), kindFor)
+	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout(req))
+	defer cancel()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return runStatementCtx(ctx, conn, req.SQL, int(req.MaxRows), eng)
 }
 
 // runStatement runs one statement with its own timeout and row cap, and times
 // the round trip.
-func runStatement(conn execer, query string, maxRows int, timeout time.Duration, kindFor func(*sql.ColumnType) columnKind) (*Response, error) {
+func runStatement(conn execer, query string, maxRows int, timeout time.Duration, eng engine) (*Response, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return runStatementCtx(ctx, conn, query, maxRows, kindFor)
+	return runStatementCtx(ctx, conn, query, maxRows, eng)
 }
 
-// runStatementCtx runs one statement under ctx and times the round trip. A
-// persistent session passes a context without a deadline (see session.go).
-func runStatementCtx(ctx context.Context, conn execer, query string, maxRows int, kindFor func(*sql.ColumnType) columnKind) (*Response, error) {
+// runStatementCtx runs one statement under ctx and times the round trip (a
+// write's warnings excluded). A persistent session passes a context without a
+// deadline (see session.go).
+func runStatementCtx(ctx context.Context, conn execer, query string, maxRows int, eng engine) (*Response, error) {
 	start := time.Now()
 
 	var resp *Response
@@ -75,13 +100,21 @@ func runStatementCtx(ctx context.Context, conn execer, query string, maxRows int
 	if isWriteQuery(query) {
 		resp, err = execWrite(ctx, conn, query)
 	} else {
-		resp, err = execQuery(ctx, conn, query, maxRows, kindFor)
+		resp, err = execQuery(ctx, conn, query, maxRows, eng.kindFor)
 	}
 	if err != nil {
 		return nil, err
 	}
 
 	resp.DurationMs = float64(time.Since(start)) / float64(time.Millisecond)
+	if resp.QueryType == "write" && eng.warnings != nil {
+		list := eng.warnings(ctx, conn)
+		resp.Warnings = len(list)
+		if len(list) > maxWarnings {
+			list = list[:maxWarnings]
+		}
+		resp.WarningList = list
+	}
 	return resp, nil
 }
 
@@ -112,7 +145,7 @@ func runStatements(stmts []Statement, run func(Statement) (*Response, error)) *R
 
 // runBatch runs the request's statements in order on a single connection
 // (not the pool), each with its own timeout, stopping at the first error.
-func runBatch(db *sql.DB, req *Request, kindFor func(*sql.ColumnType) columnKind) (*Response, error) {
+func runBatch(db *sql.DB, req *Request, eng engine) (*Response, error) {
 	timeout := requestTimeout(req)
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -124,7 +157,7 @@ func runBatch(db *sql.DB, req *Request, kindFor func(*sql.ColumnType) columnKind
 	defer conn.Close()
 
 	return runStatements(req.Statements, func(stmt Statement) (*Response, error) {
-		return runStatement(conn, stmt.SQL, int(stmt.MaxRows), timeout, kindFor)
+		return runStatement(conn, stmt.SQL, int(stmt.MaxRows), timeout, eng)
 	}), nil
 }
 

@@ -40,6 +40,21 @@ results + optional tree layout. There's no multi-instance support.
   `abcql.ui.ResultsBar` and the window width and drops the datasource, then the duration, to fit;
   `state.winbar_args` keeps its inputs so a tab switch or `WinResized` rebuilds it. Text inside a
   chip uses `highlights.chip_group(group)`, a copy of the group on `AbcqlChip`'s background.
+  A history entry adds a `↶ history N/M` chip; while a query runs `ResultsBar.stale` labels the
+  previous result, which `UI.set_running` dims with an extmark in its own namespace (`render`
+  clears it).
+
+## Errors and writes
+
+- `render_error` splits the error with `abcql.db.errors.parse` (code and SQLSTATE go in the status
+  chip) and, when the result has a `display_opts.location` (where the statement starts in the
+  buffer), finds the spot with `abcql.db.errors.locate`: the line and snippet of MySQL's `near '…'
+  at line N`, or a name the message reports (unknown column/table, undeclared variable) that
+  occurs once in the statement. It shows `file:line:col` with the source line and a caret, sets
+  the editor diagnostic (`Status.error_at`) and keeps the spot for `gd`.
+- `render_write` shows the affected count, one line per `warning_list` entry and, for a live
+  result in a persistent session, the open transaction; `UI.refresh_write` re-renders it on
+  `User AbcqlSessionChanged`.
 
 ## Results rendering
 

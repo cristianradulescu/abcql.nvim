@@ -245,7 +245,7 @@ func (s *sessionServer) runBatch(ctx context.Context, msg sessionMsg) *Response 
 				s.interrupt()
 			}
 		})
-		resp, err := runStatementCtx(ctx, s.db, stmt.SQL, int(stmt.MaxRows), mysqlColumnKind)
+		resp, err := runStatementCtx(ctx, s.db, stmt.SQL, int(stmt.MaxRows), mysqlEngine)
 		timer.Stop()
 		mu.Lock()
 		finished = true

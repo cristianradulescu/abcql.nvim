@@ -78,7 +78,8 @@ one. See [Results panel → Row limits](./results#row-limits).
 ## Timeouts and cancelling
 
 - Each statement has `backend.timeout_ms` (default 30 s).
-- While a query runs, the results winbar shows `running… 1.2s (<C-c> cancel)`.
+- While a query runs, the results winbar shows `⟳ running 1.2s` and `<C-c> cancel`, a blue bar
+  marks the statement, and the previous result stays on screen, dimmed.
 - Cancelling kills the backend process. The attempt is still recorded in history.
 
 ::: warning Cancel doesn't stop the server

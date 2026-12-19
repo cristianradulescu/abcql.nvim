@@ -66,6 +66,13 @@ type Statement struct {
 	MaxRows flexInt `json:"max_rows"`
 }
 
+// Warning is one row of SHOW WARNINGS: Level is Note, Warning or Error.
+type Warning struct {
+	Level   string `json:"level"`
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
 // ProxyConfig describes a SOCKS proxy to dial the database connection through.
 type ProxyConfig struct {
 	Type string  `json:"type"`
@@ -96,9 +103,12 @@ type Response struct {
 	MatchedRows  int64    `json:"matched_rows"`
 	ChangedRows  int64    `json:"changed_rows"`
 	Warnings     int      `json:"warnings"`
-	Truncated    bool     `json:"truncated,omitempty"`
-	DurationMs   float64  `json:"duration_ms,omitempty"`
-	Error        string   `json:"error,omitempty"`
+	// WarningList holds the warnings a write left (MySQL's SHOW WARNINGS),
+	// the first maxWarnings of them; Warnings counts them all.
+	WarningList []Warning `json:"warning_list,omitempty"`
+	Truncated   bool      `json:"truncated,omitempty"`
+	DurationMs  float64   `json:"duration_ms,omitempty"`
+	Error       string    `json:"error,omitempty"`
 	// Results and FailedIndex are only set for a batch request: one Response
 	// per statement that succeeded, and, when a statement failed, its 0-based
 	// index (Error then holds its message and later statements were not run).

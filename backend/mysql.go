@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strconv"
@@ -87,7 +88,31 @@ func execMySQL(req *Request) (*Response, error) {
 	}
 	defer db.Close()
 
-	return runSQL(db, req, mysqlColumnKind)
+	return runSQL(db, req, mysqlEngine)
+}
+
+var mysqlEngine = engine{kindFor: mysqlColumnKind, warnings: mysqlWarnings}
+
+// mysqlWarnings reads SHOW WARNINGS on the connection that ran the last
+// statement (a statement other than SHOW WARNINGS would reset the list).
+func mysqlWarnings(ctx context.Context, conn execer) []Warning {
+	rows, err := conn.QueryContext(ctx, "SHOW WARNINGS")
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	list := []Warning{}
+	for rows.Next() {
+		var w Warning
+		if err := rows.Scan(&w.Level, &w.Code, &w.Message); err != nil {
+			return nil
+		}
+		list = append(list, w)
+	}
+	if rows.Err() != nil {
+		return nil
+	}
+	return list
 }
 
 // mysqlColumnKind maps a column's driver type name to the columnKind used for

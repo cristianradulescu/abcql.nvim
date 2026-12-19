@@ -550,8 +550,10 @@ replaces the usual batch prompt; declining runs nothing. The readonly
 guard still applies first. Turn it off with `query.lint_dangerous = false` or per datasource with
 `lint_dangerous = false`.
 
-While a query runs the results winbar shows `running… 1.2s (<C-c> cancel)`. Cancelling kills the
-backend process and records the attempt in history.
+While a query runs, a blue bar marks the statement in the sign column and the results winbar shows
+`⟳ running 1.2s` with `<C-c> cancel`; the previous result stays on screen, dimmed, and the winbar
+says what it is (`previous result · 10 rows · 2 min ago`). Cancelling kills the backend process
+and records the attempt in history.
 
 ### Persistent sessions
 
@@ -607,7 +609,12 @@ It fails safe. abcql never commits on your behalf: the only COMMIT is one you se
 
 The results panel has two tabs, switched with `o`:
 
-- **Result**: the result table (or the error / affected-rows message).
+- **Result**: the result table, the affected-rows message (with each warning MySQL reported, and
+  `● transaction open` while a persistent session has one), or the error: its message on one bold
+  line, then `file:line:col` and the source line, with a `^` under the spot when the message says
+  where (a syntax error's `near '…'`, an unknown column or table, an undeclared variable). The
+  status chip carries the error code (`✗ Error 1327 (42000)`), and the error is also put on the
+  editor line as a diagnostic.
 - **Output**: the executed query in full, as it was sent to the server (including an added
   `LIMIT`), with the datasource, when it ran, and the outcome (row count, duration, full error).
 
@@ -637,7 +644,7 @@ trailing `;`/comment and before `FOR UPDATE`/`FOR SHARE`/`LOCK IN SHARE MODE`.
 | Key             | Action                                                |
 |-----------------|-------------------------------------------------------|
 | `o`             | Switch between the Result and Output tabs             |
-| `K` / `<CR>`    | Open the full cell value in a float (`y` yanks it)    |
+| `K` / `<CR>`    | Open the full cell value in a float sized to it (`y` yanks it, `gf` follows the key) |
 | `yc` / `yr` / `yC` | Yank the cell / row / column under the cursor: asks for an export format (same as `:AbcqlExportCopy`) and copies it to the clipboard |
 | `<Tab>` / `<S-Tab>` | Move to the next / previous cell                  |
 | `gf`            | Follow the foreign key of the cell (show the referenced row) |
@@ -647,6 +654,7 @@ trailing `;`/comment and before `FOR UPDATE`/`FOR SHARE`/`LOCK IN SHARE MODE`.
 | `F` / `X`       | Remove the last filter / clear all filters and the sort |
 | `<C-o>` / `<C-i>`, `[h` / `]h` | Older / newer entry in query history   |
 | `<C-c>`         | Cancel the running query                              |
+| `gd`            | Go to the statement in the editor (for an error, where it points) |
 | `g?`            | Show this list of keys in a float                     |
 
 Sorting and filtering work on the loaded rows only, without re-running the query; on a partial
