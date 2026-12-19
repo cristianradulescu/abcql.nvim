@@ -27,9 +27,6 @@ breaking change.
   window the datasource is dropped first, then the duration; the chips stay.
 - The results header marks the sorted column (`AbcqlHeaderSorted`, with ▲/▼) and puts `≈` in front
   of each filtered one (`AbcqlFilterMark`).
-- A type row under the results header shows each column's database type (`AbcqlColumnType`);
-  `ui.column_types = false` turns it off. `abcql-backend` returns the types as `column_types` in
-  every select response.
 - Under a filtered table, a dim line says how many rows the filter hides and which keys undo it
   (`F` drops the last filter, `X` clears all).
 

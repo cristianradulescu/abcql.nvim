@@ -49,7 +49,6 @@ up to date when a feature lands, changes scope or is dropped.
 | Feature | Status | Notes |
 |---|---|---|
 | Table with type highlighting, row numbers, sticky header | ✅ | `minimal` / `boxed` styles |
-| Column types under the header | ✅ | The driver's type name, without length (`varchar`, not `varchar(14)`) |
 | Primary / foreign key marks in the results header | ❌ | The tree and `K` show them |
 | Result / Output tabs | ✅ | |
 | Cell popup, yank cell / row / column | ✅ | |

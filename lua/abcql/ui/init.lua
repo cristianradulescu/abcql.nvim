@@ -77,7 +77,6 @@ local function ui_config()
     cell_max_width = 50,
     table_style = "minimal",
     row_numbers = true,
-    column_types = true,
   }
   local ok, config = pcall(require, "abcql.config")
   if not ok or type(config.ui) ~= "table" then
@@ -1916,16 +1915,8 @@ local function render(buf, results, opts, keep_position)
   -- The sort indicator is part of the header text, so the widths account for it
   local header_labels = View.header_labels(results.headers, view)
   local marks = View.header_marks(view)
-  -- Column type names, shown in a row under the header (and counted in the widths)
-  local types = ui_config().column_types and results.column_types or nil
-  if types and #types ~= #results.headers then
-    types = nil
-  end
   -- Widths come from every loaded row, so the layout doesn't jump while filtering
   local widths = format.calculate_column_widths(header_labels, all_rows, ui_config().cell_max_width)
-  for i, name in ipairs(types or {}) do
-    widths[i] = math.max(widths[i], math.min(vim.fn.strdisplaywidth(name), ui_config().cell_max_width))
-  end
 
   local layout = format.layout(ui_config().table_style)
   if ui_config().row_numbers then
@@ -2011,10 +2002,6 @@ local function render(buf, results, opts, keep_position)
   -- Apply syntax highlighting
   local top = state.table_top_line - 1
   highlights.apply_highlights(buf, { headers = header_labels, rows = rows }, top, widths, layout, marks)
-  if types then
-    local type_line = format.format_row(types, widths, layout, aligns)
-    highlights.add_virtual_lines(buf, top + layout.header_offset, { { { type_line, "AbcqlColumnType" } } })
-  end
   -- The space under a filtered table says how many rows the filter hides, and how to undo it
   local hidden = #all_rows - #rows
   if filtered and hidden > 0 then

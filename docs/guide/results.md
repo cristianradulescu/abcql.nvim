@@ -32,8 +32,6 @@ When the window is narrow the datasource is dropped first, then the duration; th
   every cell.
 - Rows are numbered in a dim gutter (`ui.row_numbers`). The numbers follow the rows as shown,
   after sorting and filtering.
-- A dim row under the header shows each column's database type (`int`, `varchar`…;
-  `ui.column_types = false` hides it).
 - The header colours the sorted column (with ▲ / ▼) and puts `≈` in front of a filtered one.
 - Numeric columns are right-aligned. Cells wider than `ui.cell_max_width` (50) are cut, and `K`
   shows the full value.

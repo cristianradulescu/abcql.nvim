@@ -170,23 +170,18 @@ const (
 	kindDate
 )
 
-// columnKinds returns each column's columnKind and its database type name in
-// lower case ("int", "varchar"; "" where the driver doesn't say). Without
-// column types the names are nil.
-func columnKinds(rows *sql.Rows, columnCount int, kindFor func(*sql.ColumnType) columnKind) ([]columnKind, []string) {
+func columnKinds(rows *sql.Rows, columnCount int, kindFor func(*sql.ColumnType) columnKind) []columnKind {
 	kinds := make([]columnKind, columnCount)
 	types, err := rows.ColumnTypes()
 	if err != nil {
 		// Types are only a formatting hint; formatValue still hex-encodes
 		// bytes that aren't valid UTF-8.
-		return kinds, nil
+		return kinds
 	}
-	names := make([]string, columnCount)
 	for i, ct := range types {
 		kinds[i] = kindFor(ct)
-		names[i] = strings.ToLower(ct.DatabaseTypeName())
 	}
-	return kinds, names
+	return kinds
 }
 
 // rowScanner is the subset of *sql.Rows collectRows needs, so the row-cap
@@ -250,20 +245,18 @@ func execQuery(ctx context.Context, db execer, query string, maxRows int, kindFo
 		return nil, err
 	}
 
-	kinds, typeNames := columnKinds(rows, len(columns), kindFor)
-	result, nulls, truncated, err := collectRows(rows, kinds, maxRows)
+	result, nulls, truncated, err := collectRows(rows, columnKinds(rows, len(columns), kindFor), maxRows)
 	if err != nil {
 		return nil, err
 	}
 
 	return &Response{
-		QueryType:   "select",
-		Headers:     columns,
-		ColumnTypes: typeNames,
-		Rows:        result,
-		Nulls:       nulls,
-		RowCount:    len(result),
-		Truncated:   truncated,
+		QueryType: "select",
+		Headers:   columns,
+		Rows:      result,
+		Nulls:     nulls,
+		RowCount:  len(result),
+		Truncated: truncated,
 	}, nil
 }
 

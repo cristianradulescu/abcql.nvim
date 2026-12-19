@@ -53,8 +53,6 @@ function M.setup()
   -- The sorted column's header (name and ▲/▼), and the ≈ in front of a filtered column's name
   vim.api.nvim_set_hl(0, "AbcqlHeaderSorted", { link = "Function", default = true })
   vim.api.nvim_set_hl(0, "AbcqlFilterMark", { link = "DiagnosticWarn", default = true })
-  -- Type row under the header (column type names)
-  vim.api.nvim_set_hl(0, "AbcqlColumnType", { link = "Comment", default = true })
   -- "N rows hidden by the filter" under the table
   vim.api.nvim_set_hl(0, "AbcqlHint", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "AbcqlHintKey", { link = "Special", default = true })

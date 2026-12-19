@@ -178,24 +178,6 @@ describe("UI", function()
       assert.are.equal("25 rows (not saved in history)", summary())
     end)
 
-    it("shows the column types in a virtual row under the header, counted in the widths", function()
-      UI.open()
-      UI.display({
-        headers = { "id", "name" },
-        column_types = { "int", "varchar" },
-        rows = { { "1", "x" } },
-        row_count = 1,
-      })
-      assert.are.same(
-        { "     id  name    ", "    ──────────── ", " 1    1  x       " },
-        results_lines()
-      )
-      assert.are.same({ { 0, { "    int  varchar " } } }, virtual_lines())
-      require("abcql.config").ui.column_types = false
-      UI.display({ headers = { "id" }, column_types = { "int" }, rows = { { "1" } }, row_count = 1 })
-      assert.are.same({}, virtual_lines())
-    end)
-
     it("drops the datasource, then the duration, from a narrow results winbar", function()
       UI.open()
       local ds = require("abcql.db").connectionRegistry:get_datasource("dev")

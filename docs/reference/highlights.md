@@ -16,7 +16,6 @@ vim.api.nvim_set_hl(0, "AbcqlNull", { fg = "#7f849c", italic = true })
 | `AbcqlBorder` | `Comment` | Cell borders (`table_style = "boxed"`), winbar separators |
 | `AbcqlHeaderSorted` | `Function` | The sorted column's header and its ▲ / ▼ |
 | `AbcqlFilterMark` | `DiagnosticWarn` | `≈` in front of a filtered column's header, and in its winbar chip |
-| `AbcqlColumnType` | `Comment` | The row of column types under the header |
 | `AbcqlHint` / `AbcqlHintKey` | `Comment` / `Special` | "N rows hidden by the filter" under the table, and its keys |
 | `AbcqlStickyHeader` / `AbcqlStickyBorder` / `AbcqlStickyHeaderSorted` / `AbcqlStickyFilterMark` | derived | The pinned header: the header's groups underlined in the rule's colour |
 | `AbcqlRowNumber` | `LineNr` | Row-number gutter |

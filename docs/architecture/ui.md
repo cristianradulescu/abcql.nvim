@@ -56,10 +56,9 @@ flowchart LR
   (single-column sort + AND-ed filters) is reset on every `UI.display`.
 - `UI.refresh_view` re-renders after `s` / `=` / `!` / `f` / `F` / `X`, keeping the cursor column.
 - Column widths come from all loaded rows, with the `▲` / `▼` and `≈ ` marks counted in the
-  header, and the column type names.
-- The type row and the "rows hidden by the filter" hint are virtual lines (extmarks in the
-  highlights namespace), not buffer lines, so they don't move `state.table_top_line` or the data
-  rows.
+  header.
+- The "rows hidden by the filter" hint is a virtual line (an extmark in the highlights
+  namespace), not a buffer line, so it doesn't move `state.table_top_line` or the data rows.
 - **Cell-level features** derive byte offsets from `state.current_widths` and
   `state.table_top_line`, and map a line to a row through `state.visible_rows`. Anything that
   changes the table rendering must keep these in sync.

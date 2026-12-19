@@ -66,7 +66,6 @@ Requires Neovim >= 0.11.0 and Go >= 1.26 (to build the backend). No other plugin
         cell_max_width = 50,    -- truncate wider cells (K shows the full value)
         table_style = "minimal", -- "minimal" (header rule only) | "boxed" (borders around every cell)
         row_numbers = true,     -- number the result rows (1..n as shown, after sort/filter)
-        column_types = true,    -- show each column's database type in a row under the header
         run_marker = "sign",    -- last run statement(s): "sign" (sign-column bar) | "line" (background)
       },
       query = {
@@ -372,8 +371,7 @@ echo '{"engine":"mysql","host":"127.0.0.1","port":3306,"user":"root","database":
 echo '{"engine":"sqlite","database":"/path/to/app.db","sql":"select 1"}' | bin/abcql-backend exec
 ```
 
-Cells are strings, and a SQL NULL cell holds the text `"NULL"`. A select's `column_types` lists each
-column's database type in lower case (`"int"`, `"varchar"`; `""` when the driver doesn't say). The response's `nulls` lists the
+Cells are strings, and a SQL NULL cell holds the text `"NULL"`. The response's `nulls` lists the
 0-based `[row, col]` of every SQL NULL cell, which is what tells it apart from a text value
 `'NULL'` (`select null, 'NULL'` answers `"rows":[["NULL","NULL"]]` with `"nulls":[[0,0]]`).
 
