@@ -14,8 +14,10 @@ local OUTPUT_BUF_NAME = "[abcql] Query Output"
 -- This table tracks all buffers, windows, and visibility state for the UI components
 local state = {
   -- Buffer IDs for the main components
+  -- editor_buf follows the buffer shown in the editor window; owned_editor_buf is the scratch
+  -- console abcql created (deleted on close), if any
   editor_buf = nil,
-  editor_buf_owned = false,
+  owned_editor_buf = nil,
   results_buf = nil,
   datasource_tree_buf = nil,
 
@@ -1420,7 +1422,7 @@ function UI.open(opts)
   -- Set editor buffer based on provided buffer
   if opts.editor_buf ~= nil and vim.api.nvim_buf_is_valid(opts.editor_buf) then
     state.editor_buf = opts.editor_buf
-    state.editor_buf_owned = opts.editor_buf_owned == true
+    state.owned_editor_buf = opts.editor_buf_owned == true and opts.editor_buf or nil
   else
     vim.notify("abcql UI is missing the query editor", vim.log.levels.ERROR)
     return
@@ -1517,6 +1519,29 @@ function UI.open(opts)
     end,
   })
 
+  -- The editor is whichever buffer the editor window shows: follow it (another SQL file opened
+  -- there, :b back to the console) and re-mark the tree's active datasource for it
+  vim.api.nvim_create_autocmd("BufWinEnter", {
+    group = AUGROUP,
+    callback = function()
+      local win = state.editor_win
+      if not win or not vim.api.nvim_win_is_valid(win) then
+        return
+      end
+      local buf = vim.api.nvim_win_get_buf(win)
+      if
+        buf == state.editor_buf
+        or buf == state.results_buf
+        or buf == state.output_buf
+        or buf == state.datasource_tree_buf
+      then
+        return
+      end
+      state.editor_buf = buf
+      UI.refresh_tree()
+    end,
+  })
+
   -- Keep the tree's "active datasource" marker in sync with the editor buffer
   vim.api.nvim_create_autocmd("User", {
     group = AUGROUP,
@@ -1566,8 +1591,8 @@ function UI.close()
   -- Editor ownership semantics:
   -- - Keep existing user buffers (opened before abcql)
   -- - Delete only temporary editor buffers created by abcql itself
-  if state.editor_buf_owned and state.editor_buf and vim.api.nvim_buf_is_valid(state.editor_buf) then
-    vim.api.nvim_buf_delete(state.editor_buf, { force = true })
+  if state.owned_editor_buf and vim.api.nvim_buf_is_valid(state.owned_editor_buf) then
+    vim.api.nvim_buf_delete(state.owned_editor_buf, { force = true })
   end
 
   if state.results_buf and vim.api.nvim_buf_is_valid(state.results_buf) then
@@ -1584,7 +1609,7 @@ function UI.close()
 
   -- Reset state
   state.editor_buf = nil
-  state.editor_buf_owned = false
+  state.owned_editor_buf = nil
   state.results_buf = nil
   state.output_buf = nil
   state.results_tab = "result"

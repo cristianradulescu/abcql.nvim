@@ -805,6 +805,44 @@ describe("UI", function()
       assert.is_nil(lines[2]:find("●", 1, true))
       assert.is_not_nil(lines[3]:find("sys%s+●$"))
     end)
+
+    it("follows the buffer shown in the editor window", function()
+      require("abcql.config").setup({
+        datasources = { dev = "mysql://u:p@localhost:3306/shop", prod = "mysql://u:p@localhost:3306/shop" },
+      })
+      require("abcql.config").ui.icons = false
+      local Database = require("abcql.db")
+      local first = vim.api.nvim_get_current_buf()
+      Database.buffer_datasources[first] = Database.connectionRegistry:get_datasource("dev")
+      UI.open()
+      UI.toggle_tree()
+      local function marked()
+        local out = {}
+        for _, line in ipairs(vim.api.nvim_buf_get_lines(vim.fn.bufnr("[abcql] Data Sources"), 0, -1, false)) do
+          local name = line:match("^%S+ %* (%S+)")
+          if name then
+            table.insert(out, name)
+          end
+        end
+        return out
+      end
+      assert.are.same({ "dev" }, marked())
+
+      vim.api.nvim_set_current_win(vim.fn.bufwinid(first))
+      local second = sql_buffer()
+      Database.buffer_datasources[second] = Database.connectionRegistry:get_datasource("prod")
+      vim.api.nvim_exec_autocmds("User", { pattern = "AbcqlDatasourceAttached", modeline = false })
+      local after_switch = marked()
+      local editor_after_switch = UI.get_editor_buf()
+
+      vim.api.nvim_set_current_buf(first)
+      local after_return = marked()
+      Database.buffer_datasources[first] = nil
+      Database.buffer_datasources[second] = nil
+      assert.are.equal(second, editor_after_switch)
+      assert.are.same({ "prod" }, after_switch)
+      assert.are.same({ "dev" }, after_return)
+    end)
   end)
 
   describe("close", function()

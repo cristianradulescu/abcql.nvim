@@ -65,6 +65,9 @@ breaking change.
 - Abcql's highlight groups are defined again after a `:colorscheme` change, which clears them.
 - The sticky results header no longer draws a border when `'winborder'` is set, and its header
   text (like the header row's) no longer takes the colour and italic of `AbcqlBorder`.
+- Opening another SQL file in the editor window now moves the tree's active datasource/database
+  marker to that buffer's datasource, and inserting from the tree or following a foreign key
+  works on the buffer shown, instead of the one the UI was opened with.
 
 ## [2.1.0] - 2026-12-02
 
