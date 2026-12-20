@@ -1032,6 +1032,12 @@ function Tree.browse_table_data(node, callback)
   Query.execute_async(datasource.adapter, query, function(results, err)
     -- Save to history (both success and error cases)
     local _, history_id = History.save(query, datasource.name, database_name, results, err)
+    require("abcql.ui.output_log").add({ datasource = datasource, statements = { { sql = query } } }, {
+      results = results and { results } or nil,
+      history_ids = { history_id },
+      err = err,
+      error_history_id = history_id,
+    })
 
     local display_opts = { query = query, datasource = datasource, history_id = history_id }
     if err then

@@ -132,11 +132,18 @@ function History.set_live(id)
   state.current_entry = nil
 end
 
---- 1 when the newest entry is the live result (already shown at position 0), else 0
----@return number
-local function live_offset()
+--- Ids reachable by navigation, newest first: the index without the live result's own entry
+--- (already shown at position 0), wherever it is (a batch shows one of its statements, not
+--- necessarily the newest)
+---@return string[]
+local function nav_index()
   local index = get_index()
-  return (state.live_id ~= nil and index[1] == state.live_id) and 1 or 0
+  if state.live_id == nil then
+    return index
+  end
+  return vim.tbl_filter(function(id)
+    return id ~= state.live_id
+  end, index)
 end
 
 --- Get the total number of history entries
@@ -155,15 +162,15 @@ end
 ---@return number position Current position (0 = latest)
 ---@return number total Number of entries reachable by going back (the live result's own entry excluded)
 function History.get_position()
-  return state.position, History.count() - live_offset()
+  return state.position, #nav_index()
 end
 
 --- Load a history entry by position
----@param position number Position in history (1 = most recent saved, 2 = second most recent, etc.)
+---@param position number Position in navigation (1 = most recent saved besides the live one, etc.)
 ---@param opts? { rows: boolean? } Passed to Storage.read_entry (`rows = false`: no result rows)
 ---@return table|nil entry The history entry, or nil if not found
 local function load_at_position(position, opts)
-  local index = get_index()
+  local index = nav_index()
   if position < 1 or position > #index then
     return nil
   end
@@ -181,16 +188,14 @@ end
 --- Navigate to the previous query in history (older)
 ---@return table|nil entry The history entry to display, or nil if at end
 function History.go_back()
-  local index = get_index()
-  local offset = live_offset()
   local new_position = state.position + 1
 
-  if new_position + offset > #index then
+  if new_position > #nav_index() then
     vim.notify("No more history", vim.log.levels.INFO)
     return nil
   end
 
-  local entry = load_at_position(new_position + offset)
+  local entry = load_at_position(new_position)
   if entry then
     state.position = new_position
     state.current_entry = entry
@@ -217,13 +222,36 @@ function History.go_forward()
     return nil, true
   end
 
-  local entry = load_at_position(new_position + live_offset())
+  local entry = load_at_position(new_position)
   if entry then
     state.position = new_position
     state.current_entry = entry
   end
 
   return entry, false
+end
+
+--- Navigate to the entry with this id (the Output log's <CR>), so <C-o>/<C-i> continue from it
+---@param id string
+---@return table|nil entry The entry to display, nil when it is the live result or is gone
+---@return boolean is_latest True when `id` is the live result (position 0)
+function History.go_to(id)
+  if id == state.live_id then
+    state.position = 0
+    state.current_entry = nil
+    return nil, true
+  end
+  for position, entry_id in ipairs(nav_index()) do
+    if entry_id == id then
+      local entry = load_at_position(position)
+      if entry then
+        state.position = position
+        state.current_entry = entry
+      end
+      return entry, false
+    end
+  end
+  return nil, false
 end
 
 --- Get the current history entry (if viewing history)

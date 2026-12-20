@@ -9,6 +9,28 @@ breaking change.
 
 ## [Unreleased]
 
+### Added
+
+- `:AbcqlOutputClear` empties the Output tab's query log.
+- In the Output tab, `<CR>` shows the result of the statement under the cursor (`<C-o>`/`<C-i>`
+  go on from there) and `gd` jumps to that statement in the editor.
+- A `≡ statement 2 of 3` chip in the results winbar says which statement of a batch the result is.
+
+### Changed
+
+- The Output tab is now a log of every statement run in the Neovim session (newest last, the
+  last 500 runs), not only the last run's SQL. Each statement of a batch is listed as it was
+  sent, with its own outcome: row count, affected rows, `OK`, the error, or `not run` after the
+  statement that failed. Queries run from the tree are logged too.
+- After a batch, the Result tab shows the last result that is a table or a write instead of the
+  last statement's, so a trailing `COMMIT` no longer hides the `INSERT` or `SELECT` before it.
+- A statement without a result set (`COMMIT`, `SET`, `USE`, DDL) shows `OK` instead of "No results".
+
+### Fixed
+
+- The Output tab no longer says a batch was "sent with an auto LIMIT" when none of its statements
+  got one.
+
 ## [2.2.0] - 2026-12-20
 
 ### Added

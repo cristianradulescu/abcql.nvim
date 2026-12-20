@@ -53,11 +53,9 @@ describe("UI", function()
     return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   end
 
-  --- The result's summary (status chip text, view chips, LIMIT, duration), as the Output tab's
-  --- last line shows it
+  --- The result's summary (status chip text, view chips, LIMIT, duration), as the winbar shows it
   local function summary()
-    local output = output_lines()
-    return (output[#output]:gsub("^%-%- ", ""))
+    return UI.summary()
   end
 
   before_each(function()
@@ -67,6 +65,7 @@ describe("UI", function()
 
     package.loaded["abcql.ui"] = nil
     package.loaded["abcql.ui.tree"] = nil
+    require("abcql.ui.output_log").clear()
     package.loaded["abcql.config"] = nil
     package.loaded["abcql.db"] = nil
     require("abcql.config").setup({ datasources = { dev = "mysql://u:p@localhost:3306/shop" } })
@@ -206,7 +205,7 @@ describe("UI", function()
       assert.are.equal("1 row • auto LIMIT 1000", summary())
     end)
 
-    it("shows the datasource and summary in the results winbar, the query in the Output tab", function()
+    it("shows the datasource and summary in the results winbar", function()
       UI.open()
       local ds = require("abcql.db").connectionRegistry:get_datasource("dev")
       UI.display(
@@ -218,10 +217,7 @@ describe("UI", function()
       local winbar = vim.wo[results_win].winbar
       assert.is_not_nil(winbar:find("dev/shop", 1, true))
       assert.is_nil(winbar:find("select", 1, true))
-      local output = output_lines()
-      assert.is_not_nil(output[1]:find("^%-%- dev/shop • %d"))
-      assert.are.same({ "-- c", "select  *", "from t" }, vim.list_slice(output, 2, 4))
-      assert.are.equal("-- 0 rows • 5ms", output[#output])
+      assert.are.equal("0 rows • 5ms", summary())
       assert.is_not_nil(plain_winbar():find(" 0 rows ", 1, true))
       assert.is_not_nil(plain_winbar():find("dev/shop · 5ms  g? keys ", 1, true))
     end)
@@ -235,36 +231,214 @@ describe("UI", function()
       assert.is_not_nil(results_winbar():find("%#AbcqlChipError#✗", 1, true))
     end)
 
-    it("shows a history entry's query in the Output tab, not above the table", function()
+    it("says OK for a statement without a result set", function()
       UI.open()
-      UI.display(
-        { headers = { "a" }, rows = { { "1" } }, row_count = 1 },
-        nil,
-        { query = "select 1", history_position = "history 1/3", executed_at = 0 }
-      )
-      assert.are.equal("    a ", results_lines()[1])
-      local output = output_lines()
-      assert.are.equal("-- history 1/3 • " .. os.date("%Y-%m-%d %H:%M:%S", 0), output[1])
-      assert.are.equal("select 1", output[2])
+      UI.display({ query_type = "select", headers = {}, rows = {}, row_count = 0, duration_ms = 2 })
+      assert.are.equal(" OK  the statement returned no result set", results_lines()[2])
+      assert.are.equal("OK • 2ms", summary())
     end)
 
-    it("shows the SQL as sent when an auto LIMIT was added", function()
+    it("shows which statement of a batch the result is in a chip", function()
       UI.open()
       UI.display(
-        { headers = { "a" }, rows = {}, row_count = 0 },
+        { query_type = "write", headers = {}, rows = {}, row_count = 0, affected_rows = 1 },
         nil,
-        { query = "select a from t", sent_query = "select a from t LIMIT 10" }
+        { batch_position = "statement 2 of 3" }
       )
-      local output = table.concat(output_lines(), "\n")
-      assert.is_not_nil(output:find("auto LIMIT", 1, true))
-      assert.is_not_nil(output:find("select a from t LIMIT 10", 1, true))
+      assert.is_not_nil(plain_winbar():find("≡ statement 2 of 3", 1, true))
+    end)
+  end)
+
+  describe("output log", function()
+    local OutputLog
+
+    before_each(function()
+      OutputLog = require("abcql.ui.output_log")
     end)
 
-    it("puts the error message in the Output tab", function()
+    local function output_win()
+      return vim.fn.bufwinid(vim.fn.bufnr("[abcql] Query Output"))
+    end
+
+    local function show_output()
+      local win = vim.fn.bufwinid(vim.fn.bufnr("[abcql] Query Results"))
+      vim.api.nvim_set_current_win(win)
+      vim.cmd("normal o")
+      return win
+    end
+
+    it("says when nothing has run yet", function()
       UI.open()
-      UI.display("Unknown column 'x'", nil, { query = "select x" })
+      assert.are.same({ "-- no queries run yet in this session" }, output_lines())
+    end)
+
+    it("lists each statement of a run with its own outcome", function()
+      UI.open()
+      local ds = require("abcql.db").connectionRegistry:get_datasource("dev")
+      local id = OutputLog.start({
+        datasource = ds,
+        statements = { { sql = "START TRANSACTION" }, { sql = "INSERT INTO t VALUES (1)" }, { sql = "COMMIT" } },
+      })
+      local running = output_lines()
+      assert.is_not_nil(running[1]:find("^%-%- %d+%-%d+%-%d+ %d+:%d+:%d+ • dev/shop • 3 statements$"), running[1])
+      assert.are.equal("-- ⟳ running… (<C-c> cancel)", running[#running])
+
+      OutputLog.finish(id, {
+        results = {
+          { query_type = "select", headers = {}, rows = {}, duration_ms = 1 },
+          { query_type = "write", affected_rows = 1, duration_ms = 3 },
+          { query_type = "select", headers = {}, rows = {}, duration_ms = 2 },
+        },
+      })
+      assert.are.same({
+        "START TRANSACTION",
+        "-- ✓ OK • 1ms",
+        "INSERT INTO t VALUES (1)",
+        "-- ✓ 1 row affected • 3ms",
+        "COMMIT",
+        "-- ✓ OK • 2ms",
+      }, vim.list_slice(output_lines(), 2))
+    end)
+
+    it("marks the failing statement and the ones after it", function()
+      UI.open()
+      OutputLog.add({ statements = { { sql = "SELECT 1" }, { sql = "SELEC 2" }, { sql = "SELECT 3" } } }, {
+        results = { { headers = { "1" }, rows = { { "1" } }, auto_limit = 1000 } },
+        err = "Error 1064 (42000): syntax",
+        failed = 2,
+      })
+      assert.are.same({
+        "SELECT 1",
+        "-- ✓ 1 row • auto LIMIT 1000",
+        "SELEC 2",
+        "-- ✗ Error 1064 (42000): syntax",
+        "SELECT 3",
+        "-- – not run",
+      }, vim.list_slice(output_lines(), 2))
+    end)
+
+    it("puts an error naming no statement after the whole batch", function()
+      UI.open()
+      OutputLog.add({ statements = { { sql = "SELECT 1" }, { sql = "SELECT 2" } } }, { err = "Query cancelled" })
       local output = output_lines()
-      assert.are.same({ "-- error:", "-- Unknown column 'x'" }, vim.list_slice(output, #output - 1, #output))
+      assert.are.same({ "SELECT 1", "SELECT 2", "-- ✗ Query cancelled" }, vim.list_slice(output, 2))
+    end)
+
+    it("keeps every run, newest last, separated by a blank line", function()
+      UI.open()
+      OutputLog.add({ statements = { { sql = "SELECT 1" } } }, { results = { { headers = { "1" }, rows = {} } } })
+      OutputLog.add({ statements = { { sql = "SELECT 2" } } }, { err = "boom" })
+      local output = output_lines()
+      assert.are.equal(7, #output)
+      assert.are.same({ "SELECT 1", "-- ✓ 0 rows", "" }, vim.list_slice(output, 2, 4))
+      assert.are.same({ "SELECT 2", "-- ✗ boom" }, vim.list_slice(output, 6, 7))
+    end)
+
+    it("drops the oldest run beyond the cap", function()
+      UI.open()
+      local cap = OutputLog.MAX_ENTRIES
+      OutputLog.MAX_ENTRIES = 2
+      for i = 1, 3 do
+        OutputLog.add({ statements = { { sql = "SELECT " .. i } } }, { results = { { headers = {} } } })
+      end
+      OutputLog.MAX_ENTRIES = cap
+      local output = output_lines()
+      assert.are.equal(2, #OutputLog.entries())
+      assert.are.equal("SELECT 2", output[2])
+      assert.are.equal("SELECT 3", output[#output - 1])
+      assert.is_nil(vim.tbl_contains(output, "SELECT 1") or nil)
+    end)
+
+    it("cuts long SQL", function()
+      UI.open()
+      local lines = {}
+      for i = 1, OutputLog.MAX_SQL_LINES + 10 do
+        lines[i] = "line " .. i
+      end
+      OutputLog.add({ statements = { { sql = table.concat(lines, "\n") } } }, {})
+      local output = output_lines()
+      assert.are.equal(OutputLog.MAX_SQL_LINES + 1, #output)
+      assert.are.equal("-- … 11 more lines", output[#output])
+    end)
+
+    it("follows new runs while the cursor is on the last line", function()
+      UI.open()
+      OutputLog.add({ statements = { { sql = "SELECT 1" } } }, {})
+      local win = show_output()
+      vim.api.nvim_win_set_cursor(win, { vim.api.nvim_buf_line_count(0), 0 })
+      OutputLog.add({ statements = { { sql = "SELECT 2" } } }, {})
+      assert.are.equal(vim.api.nvim_buf_line_count(0), vim.api.nvim_win_get_cursor(win)[1])
+      vim.api.nvim_win_set_cursor(win, { 1, 0 })
+      OutputLog.add({ statements = { { sql = "SELECT 3" } } }, {})
+      assert.are.equal(1, vim.api.nvim_win_get_cursor(win)[1])
+    end)
+
+    it("survives closing and reopening the UI", function()
+      UI.open()
+      OutputLog.add({ statements = { { sql = "SELECT 1" } } }, {})
+      UI.close()
+      sql_buffer()
+      UI.open()
+      assert.are.equal("SELECT 1", output_lines()[2])
+    end)
+
+    it("opens the result of the statement under the cursor with <CR>", function()
+      UI.open()
+      local History = require("abcql.history")
+      local original = History.go_to
+      local asked
+      History.go_to = function(id)
+        asked = id
+        return { id = id, query = "SELECT 1", result = { headers = { "x" }, rows = { { "7" } } } }, false
+      end
+      OutputLog.add(
+        { statements = { { sql = "SELECT 1" } } },
+        { results = { { headers = { "x" }, rows = { { "7" } } } }, history_ids = { "h1" } }
+      )
+      local win = show_output()
+      vim.api.nvim_win_set_cursor(win, { 2, 0 })
+      vim.fn.maparg("<CR>", "n", false, true).callback()
+      History.go_to = original
+      assert.are.equal("h1", asked)
+      assert.are.equal("[abcql] Query Results", vim.fn.bufname(vim.api.nvim_win_get_buf(win)))
+      assert.are.equal("7", UI.get_current_results().rows[1][1])
+    end)
+
+    it("gd jumps to the statement under the cursor", function()
+      local buf = vim.api.nvim_get_current_buf()
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "select 1;", "  select 2;" })
+      UI.open()
+      OutputLog.add({
+        statements = {
+          { sql = "select 1", location = { bufnr = buf, line = 1, col = 0, text = "select 1" } },
+          { sql = "select 2", location = { bufnr = buf, line = 2, col = 2, text = "select 2" } },
+        },
+      }, {})
+      local win = show_output()
+      vim.api.nvim_win_set_cursor(win, { 3, 0 })
+      vim.fn.maparg("gd", "n", false, true).callback()
+      assert.are.equal(buf, vim.api.nvim_get_current_buf())
+      assert.are.same({ 2, 2 }, vim.api.nvim_win_get_cursor(0))
+    end)
+
+    it("opens on the statement of a result reached through history", function()
+      UI.open()
+      for i = 1, 2 do
+        OutputLog.add(
+          { statements = { { sql = "SELECT " .. i } } },
+          { results = { { headers = {} } }, history_ids = { "h" .. i } }
+        )
+      end
+      local History = require("abcql.history")
+      local original = History.go_back
+      History.go_back = function()
+        return { id = "h1", query = "SELECT 1", result = { headers = { "a" }, rows = { { "1" } } } }
+      end
+      UI.history_back()
+      History.go_back = original
+      show_output()
+      assert.are.equal("SELECT 1", vim.api.nvim_get_current_line())
+      assert.is_nil(output_win() == -1 or nil)
     end)
   end)
 

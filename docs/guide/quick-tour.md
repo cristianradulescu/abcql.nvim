@@ -44,8 +44,8 @@ results appear below the editor:
 - `<Tab>` / `<S-Tab>` move between cells, and `K` shows the full value of a cell.
 - `s` sorts by the column under the cursor. `f` filters the rows by text.
 - `gf` on a foreign-key cell (for example `customer_id` in `orders`) opens the referenced row.
-- `o` switches to the **Output** tab: the SQL exactly as it was sent (with any added `LIMIT`) and
-  the outcome.
+- `o` switches to the **Output** tab: the log of every statement run in this session, exactly
+  as it was sent (with any added `LIMIT`), each with its own outcome.
 - `g?` lists every key.
 
 ## 4. Explore

@@ -615,8 +615,15 @@ The results panel has two tabs, switched with `o`:
   where (a syntax error's `near '…'`, an unknown column or table, an undeclared variable). The
   status chip carries the error code (`✗ Error 1327 (42000)`), and the error is also put on the
   editor line as a diagnostic.
-- **Output**: the executed query in full, as it was sent to the server (including an added
-  `LIMIT`), with the datasource, when it ran, and the outcome (row count, duration, full error).
+- **Output**: the query log of this Neovim session, newest last. Each run lists every statement
+  exactly as it was sent (including an added `LIMIT`) with its own outcome below it (`✓ 3 rows`,
+  `✓ 1 row affected`, `✓ OK` for `COMMIT`/`SET`/DDL, `✗` and the error, `– not run` after a
+  failure), under a header with the time, datasource and persistent session. `<CR>` on a
+  statement shows its result, `gd` jumps to it in the editor. It keeps the last 500 runs in
+  memory; `:AbcqlOutputClear` empties it.
+
+After a batch, the Result tab shows the failing statement's error, else the last result that is
+a table or a write (not a trailing `COMMIT`), with a `≡ statement 2 of 3` chip.
 
 Running a query, or moving through history, always shows the Result tab. The winbar shows the
 tabs, the datasource/database, and the row count and duration, with a `g? keys` reminder on the
@@ -654,7 +661,8 @@ trailing `;`/comment and before `FOR UPDATE`/`FOR SHARE`/`LOCK IN SHARE MODE`.
 | `F` / `X`       | Remove the last filter / clear all filters and the sort |
 | `<C-o>` / `<C-i>`, `[h` / `]h` | Older / newer entry in query history   |
 | `<C-c>`         | Cancel the running query                              |
-| `gd`            | Go to the statement in the editor (for an error, where it points) |
+| `gd`            | Go to the statement in the editor (for an error, where it points; in Output, the one under the cursor) |
+| `<CR>` (Output) | Show the result of the statement under the cursor     |
 | `g?`            | Show this list of keys in a float                     |
 
 Sorting and filtering work on the loaded rows only, without re-running the query; on a partial

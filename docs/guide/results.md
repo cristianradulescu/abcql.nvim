@@ -8,8 +8,24 @@ The results panel opens below the editor when a query runs. `:AbcqlResultsToggle
 `o` switches between the two tabs:
 
 - **Result**: the table, the affected-rows message, or the error (see [Outcomes](#outcomes)).
-- **Output**: the SQL as it was sent to the server (including an added `LIMIT`), with the
-  datasource, when it ran, and the outcome (row count, duration, the full error).
+- **Output**: the query log of this Neovim session, newest last. Every run is one entry: a
+  header (when, the datasource and database, a persistent session's connection and whether a
+  transaction is open, the number of statements), then each statement exactly as it was sent
+  (including an added `LIMIT`), with its own outcome on the line below it: `✓ 3 rows • auto LIMIT
+  1000 • 5ms`, `✓ 1 row affected`, `✓ OK` for a statement without a result set (`COMMIT`, `SET`,
+  DDL), `✗` and the error, or `– not run` for the statements after the one that failed. A batch
+  that was cancelled or lost its connection reports nothing per statement, so its error follows
+  all of them. Queries from the tree are logged too; the `K` popup's lookups are not.
+  - `<CR>` on a statement shows its result (from history) in the Result tab, and `<C-o>` /
+    `<C-i>` go on from there. `gd` jumps to the statement in its buffer.
+  - The log follows new runs while the cursor is on its last line. Moving through history opens
+    it on the statement of the result shown.
+  - The log lives in memory: it keeps the last 500 runs and cuts a statement longer than 40
+    lines. `:AbcqlOutputClear` empties it (history is kept).
+
+When a batch (the whole buffer, or a selection with several statements) has run, the Result tab
+shows the error of the statement that failed, else the last result that has something to show (a
+table or a write, not a trailing `COMMIT`), with a `≡ statement 2 of 3` chip saying which one.
 
 Running a query, or moving through history, always shows the Result tab.
 
@@ -21,6 +37,7 @@ The results winbar shows the Result / Output tabs, then chips:
   hides rows), the affected count (`✓ 3 affected`), the error code (`✗ Error 1327 (42000)`), or
   the running timer (`⟳ running 3.2s`);
 - `⚠ N warnings` after a write that left warnings;
+- `≡ statement 2 of 3` when the result is one statement of a batch;
 - `↶ history 3/36` while you look at a history entry, so a replayed result can't be taken for a
   fresh one;
 - one chip per filter (`≈ name = 'a'`, `≈ name ~ 'text'`, `≈ ~ 'text'` for any column), in the
@@ -74,7 +91,8 @@ then the duration; the chips stay.
 | `F` / `X` | Remove the last filter / clear all filters and the sort |
 | `<C-o>` / `<C-i>`, `[h` / `]h` | Older / newer history entry |
 | `<C-c>` | Cancel the running query |
-| `gd` | Go to the statement in the editor (for an error, where it points) |
+| `gd` | Go to the statement in the editor (for an error, where it points; in Output, the statement under the cursor) |
+| `<CR>` (Output) | Show the result of the statement under the cursor |
 | `g?` | Show this list in a float |
 
 ## Sorting and filtering

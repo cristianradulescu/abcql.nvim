@@ -190,7 +190,7 @@ local function source_context()
   -- A run carries the tables of the statement it shows; a result replayed from history is analysed.
   local names = opts.tables
   if not names then
-    local sql = opts.sent_query or opts.query
+    local sql = opts.query
     names = sql and require("abcql.db.analysis").tables(sql) or {}
   end
   return {

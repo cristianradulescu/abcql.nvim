@@ -551,13 +551,67 @@ describe("Query", function()
           assert.are.equal(3, #saved)
           assert.are.equal("SELECT @x", saved[2].query)
           assert.are.equal(1, #displayed)
-          assert.are.equal("SET @x = 1;\nSELECT @x;\nSELECT 2;", displayed[1].opts.sent_query)
+          assert.are.equal("statement 3 of 3", displayed[1].opts.batch_position)
           assert.are.equal("id3", displayed[1].opts.history_id)
           assert.are.same({
             { mark = { bufnr = buf, start_line = 1, end_line = 1 } },
             { mark = { bufnr = buf, start_line = 2, end_line = 2 } },
             { mark = { bufnr = buf, start_line = 3, end_line = 3 } },
           }, marks)
+        end)
+
+        it("shows the last result with something to show, not a trailing COMMIT", function()
+          package.loaded["abcql.backend"].invoke = function(_, callback)
+            callback({
+              results = {
+                { query_type = "write", affected_rows = 1 },
+                { query_type = "select", headers = { "a" }, rows = { { "1" } } },
+                { query_type = "select" },
+              },
+            }, nil)
+            return {}
+          end
+          Query.execute_buffer()
+          assert.are.equal("1", displayed[1].results.rows[1][1])
+          assert.are.equal("statement 2 of 3", displayed[1].opts.batch_position)
+          assert.are.equal("id2", displayed[1].opts.history_id)
+          assert.are.equal("SELECT @x", displayed[1].opts.query)
+        end)
+
+        it("logs every statement with its own outcome in the Output log", function()
+          local OutputLog = require("abcql.ui.output_log")
+          OutputLog.clear()
+          package.loaded["abcql.backend"].invoke = function(_, callback)
+            callback({
+              results = {
+                { query_type = "write", affected_rows = 1, duration_ms = 3 },
+                { query_type = "select", headers = { "a" }, rows = { { "1" } } },
+              },
+              error = "boom",
+              failed_index = 2,
+            }, nil)
+            return {}
+          end
+          Query.execute_buffer()
+          local entries = OutputLog.entries()
+          assert.are.equal(1, #entries)
+          local stmts = entries[1].statements
+          assert.are.same(
+            { "SET @x = 1", "SELECT @x", "SELECT 2" },
+            vim.tbl_map(function(st)
+              return st.sql
+            end, stmts)
+          )
+          assert.are.equal("✓ 1 row affected • 3ms", stmts[1].outcome.text)
+          assert.are.equal("✓ 1 row", stmts[2].outcome.text)
+          assert.are.equal("✗ boom", stmts[3].outcome.text)
+          assert.are.same({ "id1", "id2", "id3" }, {
+            stmts[1].history_id,
+            stmts[2].history_id,
+            stmts[3].history_id,
+          })
+          assert.are.equal(3, stmts[3].location.line)
+          OutputLog.clear()
         end)
 
         it("shows the failing statement's error and keeps the earlier results", function()

@@ -5,7 +5,8 @@ local UI = {}
 --- Where the statement a result came from starts in the editor: `text` begins at (`line`, `col`)
 ---@alias abcql.UI.Location { bufnr: number, line: number, col: number, text: string }
 
----@alias abcql.UI.DisplayOpts { query: string?, sent_query: string?, datasource: Datasource?, history_position: string?, history_id: string?, executed_at: integer?, location: abcql.UI.Location? }
+--- `batch_position` ("statement 2 of 3") says which statement of a batch the result is
+---@alias abcql.UI.DisplayOpts { query: string?, datasource: Datasource?, history_position: string?, history_id: string?, executed_at: integer?, location: abcql.UI.Location?, batch_position: string?, tables: string[]? }
 
 -- Augroup for all UI-related autocmds (WinClosed, BufEnter guards)
 local AUGROUP = vim.api.nvim_create_augroup("abcql_ui", { clear = true })
@@ -25,9 +26,12 @@ local state = {
   datasource_tree_buf = nil,
 
   -- The results window has two tabs: "result" shows results_buf (the table), "output" shows
-  -- output_buf (the executed query and its outcome)
+  -- output_buf (the session's query log, abcql.ui.output_log)
   output_buf = nil,
   results_tab = "result",
+  -- 1-based Output line to put the cursor on when the tab is next shown (the statement of the
+  -- result on screen after history navigation); nil leaves the cursor where it is
+  output_focus = nil,
 
   -- Window IDs for the main components
   editor_win = nil,
@@ -290,6 +294,12 @@ local function build_results_winbar(opts, bar, width)
     table.insert(left_parts, render_segments(segs, true) .. "%*")
     left_width = left_width + segments_width(segs) + 1
   end
+  if opts.batch_position then
+    -- Which statement of a batch the result is (the Output tab lists them all)
+    local segs = chip_segments({ { "≡", "AbcqlHint" }, { " " .. opts.batch_position, "AbcqlChip" } })
+    table.insert(left_parts, render_segments(segs, true) .. "%*")
+    left_width = left_width + segments_width(segs) + 1
+  end
   if opts.history_position then
     -- A replayed result says so in its own chip, after the status
     local segs = chip_segments({ { "↶", "AbcqlHistory" }, { " " .. opts.history_position, "AbcqlChip" } })
@@ -360,7 +370,7 @@ local function rebuild_results_winbar()
   end
 end
 
---- Plain-text summary of a bar, for the Output tab: "2/1,000 • auto LIMIT 1000 • 27ms"
+--- Plain-text summary of a bar: "2/1,000 • auto LIMIT 1000 • 27ms"
 --- @param bar abcql.ui.ResultsBar
 --- @return string
 local function bar_summary(bar)
@@ -400,7 +410,7 @@ local function create_results_buffer()
   return buf
 end
 
---- Create the output buffer (the Output tab: executed query and its outcome)
+--- Create the output buffer (the Output tab: the session's query log)
 --- @return number buf Buffer ID
 local function create_output_buffer()
   local buf = vim.api.nvim_create_buf(false, true)
@@ -413,6 +423,7 @@ local function create_output_buffer()
   if not pcall(vim.treesitter.start, buf, "sql") then
     vim.bo[buf].syntax = "sql"
   end
+  require("abcql.ui.output_log").attach(buf)
   return buf
 end
 
@@ -436,6 +447,14 @@ local function show_results_tab(tab)
     end
     if tab == "output" then
       require("abcql.ui.sticky_header").hide()
+      if state.output_focus then
+        local line = math.min(state.output_focus, vim.api.nvim_buf_line_count(buf))
+        vim.api.nvim_win_set_cursor(win, { line, 0 })
+        vim.api.nvim_win_call(win, function()
+          vim.cmd("normal! zt")
+        end)
+        state.output_focus = nil
+      end
     end
     -- The query reads better wrapped; table rows must not wrap
     vim.wo[win].wrap = tab == "output"
@@ -776,15 +795,19 @@ end
 --- @param is_latest boolean|nil
 local function display_history_entry(entry, is_latest)
   local History = require("abcql.history")
+  local OutputLog = require("abcql.ui.output_log")
   if is_latest then
     if state.live_result then
       UI.display(state.live_result, nil, state.live_display_opts)
+      state.output_focus = OutputLog.line_of(state.live_display_opts and state.live_display_opts.history_id)
     end
     return
   end
   if not entry then
     return
   end
+  -- The Output tab, when next shown, opens on this entry's statement in the log
+  local focus = OutputLog.line_of(entry.id)
   local pos, total = History.get_position()
   local display_opts = {
     query = entry.query,
@@ -797,6 +820,30 @@ local function display_history_entry(entry, is_latest)
   elseif entry.result then
     UI.display(entry.result, nil, display_opts)
   end
+  state.output_focus = focus
+end
+
+--- Show the result of the statement under the cursor in the Output tab (from history), in the
+--- Result tab; <C-o>/<C-i> continue from it
+local function open_logged_result()
+  local entry, stmt = require("abcql.ui.output_log").at_line(vim.api.nvim_win_get_cursor(0)[1])
+  local id = stmt and stmt.history_id or (entry and not stmt and entry.error_history_id)
+  if not id then
+    local running = entry and entry.running
+    vim.notify(
+      running and "abcql: this query is still running" or "abcql: this statement has no saved result",
+      vim.log.levels.INFO
+    )
+    return
+  end
+  local History = require("abcql.history")
+  local found, is_latest = History.go_to(id)
+  if not (found or is_latest) then
+    vim.notify("abcql: this result is no longer in history", vim.log.levels.INFO)
+    return
+  end
+  display_history_entry(found, is_latest)
+  state.output_focus = nil
 end
 
 --- Navigate to previous query in history and display it
@@ -901,6 +948,12 @@ end
 --- editor window
 local function go_to_statement()
   local location = (state.display_opts or {}).location
+  local spot = state.error_spot
+  if state.output_buf and vim.api.nvim_get_current_buf() == state.output_buf then
+    -- In the log: the statement under the cursor
+    local _, stmt = require("abcql.ui.output_log").at_line(vim.api.nvim_win_get_cursor(0)[1])
+    location, spot = stmt and stmt.location, nil
+  end
   if not location or not vim.api.nvim_buf_is_valid(location.bufnr) then
     vim.notify("abcql: this result has no statement in an open buffer", vim.log.levels.INFO)
     return
@@ -913,7 +966,7 @@ local function go_to_statement()
   if vim.api.nvim_win_get_buf(win) ~= location.bufnr then
     vim.api.nvim_win_set_buf(win, location.bufnr)
   end
-  local spot = state.error_spot or { line = location.line - 1, col = location.col }
+  spot = spot or { line = location.line - 1, col = location.col }
   local last = vim.api.nvim_buf_line_count(location.bufnr)
   vim.api.nvim_set_current_win(win)
   pcall(vim.api.nvim_win_set_cursor, win, { math.min(spot.line + 1, last), spot.col })
@@ -921,14 +974,15 @@ end
 
 --- Keys of the results window, grouped as the `g?` legend shows them. Each entry is
 --- { keys, action, description }; several keys in one entry share the action. Groups marked
---- `output` are bound in the Output tab too, the others only in the Result tab (the table).
---- @type { title: string, output: boolean?, maps: { [1]: string[], [2]: function, [3]: string }[] }[]
+--- `output` are bound in the Output tab too (`"only"`: only there), the others only in the Result
+--- tab (the table).
+--- @type { title: string, output: boolean|"only"|nil, maps: { [1]: string[], [2]: function, [3]: string }[] }[]
 local RESULTS_KEYMAPS = {
   {
     title = "Tabs",
     output = true,
     maps = {
-      { { "o" }, toggle_results_tab, "switch between Result and Output (executed query)" },
+      { { "o" }, toggle_results_tab, "switch between Result and Output (the session's query log)" },
     },
   },
   {
@@ -997,6 +1051,13 @@ local RESULTS_KEYMAPS = {
     },
   },
   {
+    title = "Output log",
+    output = "only",
+    maps = {
+      { { "<CR>" }, open_logged_result, "show the result of the statement under the cursor" },
+    },
+  },
+  {
     title = "History",
     output = true,
     maps = {
@@ -1008,7 +1069,11 @@ local RESULTS_KEYMAPS = {
     title = "Query",
     output = true,
     maps = {
-      { { "gd" }, go_to_statement, "go to the statement in the editor (for an error, where it points)" },
+      {
+        { "gd" },
+        go_to_statement,
+        "go to the statement in the editor (for an error, where it points; in Output, the one under the cursor)",
+      },
       {
         { "<C-c>" },
         function()
@@ -1098,7 +1163,8 @@ end
 --- @param output boolean|nil The Output tab's buffer: only the groups marked `output`
 local function setup_results_keymaps(buf, output)
   for _, group in ipairs(RESULTS_KEYMAPS) do
-    if group.output or not output then
+    local bound = output and group.output or (not output and group.output ~= "only")
+    if bound then
       for _, m in ipairs(group.maps) do
         for _, lhs in ipairs(m[1]) do
           vim.keymap.set("n", lhs, m[2], { buffer = buf, desc = "abcql: " .. m[3] })
@@ -1816,64 +1882,19 @@ local function format_duration(duration_ms)
   end
 end
 
---- Render the Output tab: where and when the query ran, the SQL as sent, and its outcome
---- @param opts abcql.UI.DisplayOpts
---- @param outcome string[] Outcome lines (summary, or the error message)
---- @param outcome_group string Highlight group for the outcome
-local function render_output(opts, outcome, outcome_group)
-  local buf = state.output_buf
-  if not buf or not vim.api.nvim_buf_is_valid(buf) then
-    return
-  end
-
-  local context = {}
-  local label = datasource_label(opts.datasource)
-  if label then
-    table.insert(context, label)
-  end
-  if opts.history_position then
-    table.insert(context, opts.history_position)
-  end
-  if opts.executed_at then
-    table.insert(context, os.date("%Y-%m-%d %H:%M:%S", opts.executed_at))
-  end
-
-  local lines = {}
-  if #context > 0 then
-    table.insert(lines, "-- " .. table.concat(context, " • "))
-  end
-  if opts.sent_query and opts.sent_query ~= opts.query then
-    table.insert(lines, "-- sent with an auto LIMIT (the editor keeps the query as written)")
-  end
-  local sql = vim.trim(opts.sent_query or opts.query or "")
-  if sql ~= "" then
-    vim.list_extend(lines, vim.split(sql, "\n"))
-  end
-  table.insert(lines, "")
-  local outcome_start = #lines
-  for _, line in ipairs(outcome) do
-    table.insert(lines, "-- " .. line)
-  end
-
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-
-  local highlights = require("abcql.ui.highlights")
-  highlights.clear(buf)
-  for i = outcome_start, #lines - 1 do
-    highlights.add(buf, outcome_group, i, 0, -1)
-  end
-end
-
---- Set the results winbar and the Output tab for a result's outcome
+--- Set the results winbar for a result's outcome (the Output tab logs runs on its own,
+--- abcql.ui.output_log)
 --- @param opts abcql.UI.DisplayOpts
 --- @param bar abcql.ui.ResultsBar
---- @param group string Highlight group for the outcome in the Output tab
---- @param outcome string[]|nil Outcome lines for the Output tab (default: the bar's summary)
-local function show_outcome(opts, bar, group, outcome)
+local function show_outcome(opts, bar)
   update_results_winbar(opts, bar)
-  render_output(opts, outcome or { bar_summary(bar) }, group)
+end
+
+--- Plain-text summary of the result on screen, as its winbar shows it: "1 row • 12ms",
+--- "2/3 • ≈ name = 'b'" (nil before the first result)
+--- @return string|nil
+function UI.summary()
+  return state.winbar_args and bar_summary(state.winbar_args[2]) or nil
 end
 
 --- Namespace of the dimming over the previous result while a query runs
@@ -1964,7 +1985,6 @@ function UI.set_running(query, datasource)
     })
     vim.cmd("redrawstatus")
   end
-  render_output(opts, { "running… (<C-c> cancel)" }, "AbcqlRunning")
   refresh()
 
   state.running_timer = vim.uv.new_timer()
@@ -2071,7 +2091,7 @@ local function set_rich_lines(buf, rich)
   end
 end
 
---- Key hints line: " gd go to statement · o Output (SQL as sent) · <C-o> previous result"
+--- Key hints line: " gd go to statement · o Output (query log) · <C-o> previous result"
 --- @param hints { [1]: string, [2]: string }[] Key and what it does
 --- @return abcql.ui.RichLine
 local function hint_line(hints)
@@ -2149,7 +2169,7 @@ local function render_error(buf, err, opts)
       table.insert(hints, { "gd", "go to statement" })
     end
   end
-  table.insert(hints, { "o", "Output (SQL as sent)" })
+  table.insert(hints, { "o", "Output (query log)" })
   table.insert(hints, { "<C-o>", "previous result" })
   table.insert(rich, {})
   table.insert(rich, hint_line(hints))
@@ -2158,12 +2178,7 @@ local function render_error(buf, err, opts)
   local chip = parsed.code
       and string.format("Error %d%s", parsed.code, parsed.sqlstate and (" (" .. parsed.sqlstate .. ")") or "")
     or "error"
-  show_outcome(
-    opts,
-    { status = "error", main = { { chip, "AbcqlError" } } },
-    "AbcqlError",
-    vim.list_extend({ "error:" }, vim.split(err, "\n"))
-  )
+  show_outcome(opts, { status = "error", main = { { chip, "AbcqlError" } } })
 end
 
 --- Glyph and group of a warning, by its level (Note, Warning, Error)
@@ -2244,7 +2259,7 @@ local function render_write(buf, results, opts)
     main = { { format.format_number(affected) .. " affected", "AbcqlSuccess" } },
     chips = chips,
     duration = duration and { duration, "AbcqlDuration" } or nil,
-  }, "AbcqlSuccess")
+  })
 end
 
 --- Render a result (or error string) into the results buffer, through state.current_view for tables.
@@ -2283,11 +2298,20 @@ local function render(buf, results, opts, keep_position)
     return
   end
 
-  -- Handle SELECT queries and other result sets
+  -- A statement without a result set (COMMIT, SET, USE, DDL): it ran, there is nothing to show
   if not results.headers or #results.headers == 0 then
-    table.insert(lines, " No results")
-    set_results_lines(buf, lines)
-    show_outcome(opts, { status = "ok", main = { { "no results", "AbcqlFooter" } } }, "AbcqlFooter")
+    set_rich_lines(buf, {
+      {},
+      { { " OK", "AbcqlSuccessTitle" }, { "  the statement returned no result set", "AbcqlHint" } },
+      {},
+      hint_line({ { "o", "Output (query log)" }, { "<C-o>", "previous result" } }),
+    })
+    local duration = results.duration_ms and format_duration(results.duration_ms) or nil
+    show_outcome(opts, {
+      status = "ok",
+      main = { { "OK", "AbcqlSuccess" } },
+      duration = duration and { duration, "AbcqlDuration" } or nil,
+    })
     return
   end
 
@@ -2407,7 +2431,7 @@ local function render(buf, results, opts, keep_position)
     highlights.add_virtual_lines(buf, #lines - 1, { { { "", "AbcqlHint" } }, hint })
   end
 
-  show_outcome(opts, bar, (results.truncated or limit_hit) and "AbcqlTruncated" or "AbcqlFooter")
+  show_outcome(opts, bar)
 end
 
 --- Display query results or errors in the results buffer
@@ -2435,7 +2459,7 @@ function UI.display(results, results_title, opts)
     pcall(vim.api.nvim_buf_set_name, buf, results_title)
   end
 
-  -- A new result is shown in the Result tab; the Output tab tells when it ran
+  -- A new result is shown in the Result tab
   opts = vim.tbl_extend("keep", opts, { executed_at = os.time() })
   show_results_tab("result")
 
@@ -2454,6 +2478,7 @@ function UI.display(results, results_title, opts)
   if not opts.history_position then
     state.live_result = results
     state.live_display_opts = opts
+    state.output_focus = nil
     require("abcql.history").set_live(opts.history_id)
   end
   state.display_opts = opts

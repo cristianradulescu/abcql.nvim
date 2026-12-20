@@ -206,9 +206,9 @@ describe("Export", function()
       assert.are.equal(0, #Fake.requests)
     end)
 
-    it("analyses the SQL as sent when no tables came with the result", function()
-      export_current("insert", { query = "SELECT a FROM users", sent_query = "SELECT a FROM accounts LIMIT 5" })
-      assert.are.equal("SELECT a FROM accounts LIMIT 5", Fake.requests[1].statements[1].text)
+    it("analyses the query when no tables came with the result", function()
+      export_current("insert", { query = "SELECT a FROM accounts" })
+      assert.are.equal("SELECT a FROM accounts", Fake.requests[1].statements[1].text)
     end)
 
     it("sends no table for joins", function()

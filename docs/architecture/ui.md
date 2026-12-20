@@ -83,9 +83,32 @@ flowchart LR
 ## Tabs
 
 The results window shows one of two buffers: `results_buf` (Result) or `output_buf` (Output: the
-SQL as sent, `display_opts.sent_query`, plus where and when it ran and the outcome, rendered by
-`render_output`). `show_results_tab` swaps them, lifting `winfixbuf` for the swap. The query is
-never drawn above the table.
+session's query log, `abcql.ui.output_log`). `show_results_tab` swaps them, lifting `winfixbuf`
+for the swap. The query is never drawn above the table.
+
+## Output log
+
+`abcql.ui.output_log` keeps the log in memory for the whole Neovim session (closing the UI keeps
+it; `create_output_buffer` attaches each new output buffer with `OutputLog.attach`, which renders
+every entry). The log is written by the query code, not by `UI.display`: `Query.run` and
+`run_batch` call `OutputLog.start` with the statements as sent (and their buffer locations) before
+the backend is invoked, and `OutputLog.finish` with every statement's result, the history ids,
+the error and the failing statement (`failed`), and the persistent session's state. Refusals
+(readonly, a failed keyring lookup) and tree browses are logged with `OutputLog.add`. An error
+naming no statement (cancel, lost connection) is attached to the entry, not to a statement.
+
+Each entry is rendered on its own (`render_entry`: lines, whole-line highlights in
+`OutputLog.ns`, and `kinds`, which statement every line belongs to) and replaced in place by its
+line range, computed from the line counts of the entries before it, so updating the running entry
+or dropping the oldest one (`MAX_ENTRIES`) never redraws the rest. Windows whose cursor is on the
+last line follow new lines. `OutputLog.at_line` maps a cursor line to its entry and statement
+(`<CR>`, which goes through `History.go_to`, and `gd`); `OutputLog.line_of(history_id)` gives
+`state.output_focus`, where the Output tab opens after history navigation.
+
+A batch shows one result in the Result tab: the failed statement's error, else the last result
+that is a table or a write, with `display_opts.batch_position` (`statement 2 of 3`) as a winbar
+chip. History navigation skips the live result's entry wherever it is in the index
+(`nav_index`), since that is not always the newest one.
 
 ## Keymaps
 

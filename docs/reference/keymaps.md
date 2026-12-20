@@ -19,7 +19,8 @@ tree. The `<leader>S…` mappings used in these docs come from the
 | `F` / `X` | Remove the last filter / clear filters and sort |
 | `<C-o>` / `<C-i>`, `[h` / `]h` | Older / newer history entry |
 | `<C-c>` | Cancel the running query |
-| `gd` | Go to the statement in the editor (for an error, where it points) |
+| `gd` | Go to the statement in the editor (for an error, where it points; in Output, the one under the cursor) |
+| `<CR>` (Output) | Show the result of the statement under the cursor |
 | `g?` | Key legend |
 
 ## Datasource tree

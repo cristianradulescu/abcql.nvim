@@ -289,6 +289,13 @@ end, {
   desc = "Clear all query history",
 })
 
+--- Empty the Output tab's query log (history is kept)
+vim.api.nvim_create_user_command("AbcqlOutputClear", function()
+  require("abcql.ui.output_log").clear()
+end, {
+  desc = "Empty the Output tab's query log",
+})
+
 --- Show query history info
 vim.api.nvim_create_user_command("AbcqlHistoryInfo", function()
   local History = require("abcql.history")

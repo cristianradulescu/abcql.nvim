@@ -48,6 +48,7 @@ action.
 | `:AbcqlHistoryForward` | Show the next entry |
 | `:AbcqlHistoryInfo` | Number of entries and the current position |
 | `:AbcqlHistoryClear` | Delete all history |
+| `:AbcqlOutputClear` | Empty the Output tab's query log (history is kept) |
 
 ## Schema, export, config
 

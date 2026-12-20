@@ -352,7 +352,11 @@ function Query.run(sql, datasource, opts)
 
   local function refuse(err)
     Status.done(opts.mark, err)
-    UI.display(err, nil, { query = sql, datasource = datasource })
+    require("abcql.ui.output_log").add(
+      { datasource = datasource, statements = { { sql = sql, location = opts.location } } },
+      { err = err }
+    )
+    UI.display(err, nil, { query = sql, datasource = datasource, location = opts.location })
     finish(nil, err)
   end
 
@@ -403,6 +407,11 @@ function Query.run(sql, datasource, opts)
     -- in full; max_rows only caps statements without one.
     local sent_sql, limit_status = stmt.limit.sql, stmt.limit.status
     local exec_opts = limit_status and { max_rows = 0 } or nil
+    local OutputLog = require("abcql.ui.output_log")
+    local log_id = OutputLog.start({
+      datasource = datasource,
+      statements = { { sql = sent_sql, location = opts.location } },
+    })
 
     local function on_result(results, err)
       if running == job then
@@ -415,11 +424,17 @@ function Query.run(sql, datasource, opts)
       end
 
       local _, history_id = History.save(sql, datasource.name, database, results, err)
+      OutputLog.finish(log_id, {
+        results = results and { results } or nil,
+        history_ids = { history_id },
+        err = err,
+        error_history_id = history_id,
+        session = persistent and Sessions.state(opts.bufnr) or nil,
+      })
 
       local display_opts = {
         datasource = datasource,
         query = sql,
-        sent_query = sent_sql,
         history_id = history_id,
         tables = stmt.tables,
         location = opts.location,
@@ -612,15 +627,17 @@ end
 --- Run statements as one batch on a single backend connection, so session state
 --- (transactions, variables, temporary tables) carries over. Everything that can
 --- refuse or rewrite a statement (readonly, prompts, auto-LIMIT) has happened
---- before this. The results panel ends up showing the last statement's result,
---- or the error of the one that failed (the batch stops there); every executed
---- statement is saved to history.
+--- before this. The results panel ends up showing the error of the statement that
+--- failed (the batch stops there), else the last result that has something to
+--- show (a table or a write: not a trailing COMMIT); every executed statement is
+--- saved to history, and the Output log lists each one with its outcome.
 --- @param bufnr number
 --- @param datasource Datasource
 --- @param statements abcql.AnalyzedStatement[] Analysed with the datasource's auto-LIMIT
 local function run_batch(bufnr, datasource, statements)
   local UI = require("abcql.ui")
   local History = require("abcql.history")
+  local OutputLog = require("abcql.ui.output_log")
 
   if running then
     vim.notify("abcql: a query is already running (:AbcqlQueryCancel to stop it)", vim.log.levels.WARN)
@@ -639,6 +656,12 @@ local function run_batch(bufnr, datasource, statements)
       ";\n"
     )
     local _, history_id = History.save(text, datasource.name, database, nil, request_err)
+    OutputLog.add({
+      datasource = datasource,
+      statements = vim.tbl_map(function(s)
+        return { sql = s.text, location = location_of(bufnr, s) }
+      end, statements),
+    }, { err = request_err, error_history_id = history_id })
     Status.done_all({
       {
         mark = { bufnr = bufnr, start_line = statements[1].start_line, end_line = statements[#statements].end_line },
@@ -651,10 +674,11 @@ local function run_batch(bufnr, datasource, statements)
 
   -- A statement bounded by a LIMIT (its own or the auto-LIMIT) is returned in
   -- full; max_rows only caps statements without one.
-  local sent, to_send = {}, {}
+  local sent, to_send, logged = {}, {}, {}
   for i, stmt in ipairs(statements) do
     sent[i] = stmt.limit.sql
     to_send[i] = { sql = stmt.limit.sql, max_rows = stmt.limit.status and 0 or request.max_rows }
+    logged[i] = { sql = stmt.limit.sql, location = location_of(bufnr, stmt) }
   end
   local sent_batch = table.concat(sent, ";\n") .. ";"
   local whole = {
@@ -670,6 +694,7 @@ local function run_batch(bufnr, datasource, statements)
   running = job
   UI.set_running(sent_batch, datasource)
   Status.running(whole)
+  local log_id = OutputLog.start({ datasource = datasource, statements = logged })
 
   local handle = Query.execute_batch(bufnr, datasource, request, to_send, function(results, err, failed)
     if running == job then
@@ -678,18 +703,31 @@ local function run_batch(bufnr, datasource, statements)
     UI.clear_running()
     results = results or {}
 
-    local history_id, _
+    local history_ids = {}
     for i, result in ipairs(results) do
       if statements[i].limit.status == "added" then
         result.auto_limit = statements[i].auto_limit
       end
-      _, history_id = History.save(statements[i].text, datasource.name, database, result, nil)
+      local _, id = History.save(statements[i].text, datasource.name, database, result, nil)
+      history_ids[i] = id
     end
 
-    -- The statement shown: the one that failed, else the last one that ran.
+    -- The statement shown: the one that failed, else the last one whose result
+    -- has something to show (a table or a write), else the last one that ran.
     -- An error naming no statement (the process was killed, the connection
     -- failed) can't say how far the batch got, so it covers the whole batch.
-    local stmt = statements[failed or #results]
+    local shown_index = failed or #results
+    if not err then
+      for i = #results, 1, -1 do
+        local r = results[i]
+        if r.query_type == "write" or (r.headers and #r.headers > 0) then
+          shown_index = i
+          break
+        end
+      end
+    end
+    local history_id = history_ids[shown_index]
+    local stmt = statements[shown_index]
     local shown = stmt
     local text = stmt and stmt.text
       or table.concat(
@@ -706,8 +744,16 @@ local function run_batch(bufnr, datasource, statements)
       elseif err:lower():find("timeout", 1, true) or err:lower():find("deadline", 1, true) then
         err = err .. " (the statement may still complete on the server)"
       end
-      _, history_id = History.save(text, datasource.name, database, nil, err)
+      history_id = select(2, History.save(text, datasource.name, database, nil, err))
     end
+    OutputLog.finish(log_id, {
+      results = results,
+      history_ids = history_ids,
+      err = err,
+      failed = failed,
+      error_history_id = err and history_id or nil,
+      session = Sessions.state(bufnr),
+    })
     stmt = stmt or statements[1]
     -- Every statement that ran is marked green; the failing one red, or the
     -- whole batch when the error names no statement.
@@ -721,13 +767,13 @@ local function run_batch(bufnr, datasource, statements)
       marks = { { mark = whole, err = err } }
     end
     Status.done_all(marks)
-    UI.display(err or results[#results], nil, {
+    UI.display(err or results[shown_index], nil, {
       datasource = datasource,
       query = text,
-      sent_query = sent_batch,
       history_id = history_id,
       tables = shown and shown.tables or nil,
       location = shown and location_of(bufnr, shown) or nil,
+      batch_position = shown and string.format("statement %d of %d", shown_index, #statements) or nil,
     })
 
     -- Without a failing statement any of them may have completed (a DDL one

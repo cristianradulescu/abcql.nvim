@@ -50,7 +50,7 @@ up to date when a feature lands, changes scope or is dropped.
 |---|---|---|
 | Table with type highlighting, row numbers, sticky header | ✅ | `minimal` / `boxed` styles |
 | Primary / foreign key marks in the results header | ❌ | The tree and `K` show them |
-| Result / Output tabs | ✅ | |
+| Result / Output tabs | ✅ | Output is the session's query log: every statement with its own outcome |
 | Error location (`file:line:col`, caret, editor diagnostic, `gd`) | 🟡 | Exact spot only when the message names one: MySQL's `near '…'`, or a name occurring once in the statement |
 | Write warnings | 🟡 | MySQL (`SHOW WARNINGS` after writes, first 100); not for reads, none on SQLite |
 | Cell popup, yank cell / row / column | ✅ | |

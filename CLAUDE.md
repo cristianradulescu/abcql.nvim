@@ -432,10 +432,22 @@ engine's `warnings` (`engine` in `exec.go`: `kindFor` + `warnings`; MySQL's `SHO
 same connection, so `runSQL` pins one even for a lone statement; capped at `maxWarnings`).
 `UI.set_running` dims the previous result (`STALE_NS`, cleared by `render`) and labels it in the
 winbar (`ResultsBar.stale`); `Status.running` marks the running statement blue. The results window shows one of two buffers: `results_buf` (Result tab, the
-table) or `output_buf` (Output tab: the SQL as sent — `display_opts.sent_query` — plus where/when it
-ran and the outcome, rendered by `render_output`). `show_results_tab` swaps them (lifting
-`winfixbuf` for the swap; the `BufEnter` guard accepts both), and `UI.display` always returns to
-the Result tab. The query is never drawn above the table, not even for history entries. Cell-level features in the results buffer (`K` popup, `yc`/`yr`, `<Tab>` motions) derive
+table) or `output_buf` (Output tab: the session's query log, `abcql.ui.output_log`).
+`show_results_tab` swaps them (lifting `winfixbuf` for the swap; the `BufEnter` guard accepts
+both), and `UI.display` always returns to the Result tab. The query is never drawn above the
+table, not even for history entries. The log is in memory for the whole Neovim session (it
+outlives `UI.close`; `create_output_buffer` attaches each new buffer with `OutputLog.attach`) and
+is written by the query code, never by `UI.display`: `Query.run`/`run_batch` call
+`OutputLog.start` (statements as sent, their locations) before invoking the backend and
+`OutputLog.finish` (`results`, `history_ids`, `err`, `failed`, `session`) after; refusals and
+tree browses use `OutputLog.add`; the `K` popup's `Follow.preview` isn't logged. Each statement
+gets its own outcome line (an error naming no statement goes after the entry's statements). Each
+entry is re-rendered in place by its line range (offsets from the line counts of the entries
+before it; `MAX_ENTRIES` 500 drops the oldest, `MAX_SQL_LINES` cuts a statement), windows on the
+last line follow new lines, and `OutputLog.at_line` (Output `<CR>` through `History.go_to`, `gd`)
+and `OutputLog.line_of(history_id)` (`state.output_focus`, where the tab opens after history
+navigation) map between lines and statements. `:AbcqlOutputClear` empties it. `UI.summary()` is
+the winbar's status text in plain form (specs read it). Cell-level features in the results buffer (`K` popup, `yc`/`yr`, `<Tab>` motions) derive
 byte offsets from `state.current_widths` and `state.table_top_line`, and map a data line to a row
 through `state.visible_rows`, so anything that changes the table's rendering must keep those in
 sync. Tables render through `abcql.ui.view`, a pure module that turns `state.current_view`
@@ -522,9 +534,10 @@ single-statement path (cursor, single-statement selection); a multi-statement se
 confirm/dangerous prompt (`run_statements`, after `Analysis.with_limit` for the resolved
 datasource) and the per-statement auto-LIMIT happen first, then
 one `Query.execute_batch_async` request carries every statement (single connection, see above).
-The response is mapped back: each executed statement is saved to history in order, the last
-result (or the failing statement's error, whose lines get the error status) is displayed with the
-whole sent batch as `sent_query`, and `after_schema_change` runs for each executed statement (for every statement when the error
+The response is mapped back: each executed statement is saved to history in order and logged
+with its own outcome; the failing statement's error (whose lines get the error status), else the
+last result that is a table or a write (so a trailing `COMMIT` doesn't hide the `INSERT`), is
+displayed with `batch_position` (`statement 2 of 3`, a winbar chip), and `after_schema_change` runs for each executed statement (for every statement when the error
 names none). Cancelling kills the process, so no partial results arrive: the error becomes "Query
 cancelled; statements up to and including the one that was running may have been applied". Neither
 a cancel nor a timeout stops the running statement on the server (the connection just drops), so it
@@ -536,8 +549,9 @@ malformed proxy URL is reported once. A selection's leading blank lines are trim
 navigation (`<C-o>`/`<C-i>`/`[h`/`]h` in the results buffer, or `:AbcqlHistoryBack`/`Forward`, both
 through `UI.history_back`/`history_forward`) replays past query+result/error pairs into the same
 results buffer. The live result (table or error) is kept in `state.live_result` and registered with
-`History.set_live(display_opts.history_id)`, the id `History.save` returned; while that entry is the
-newest, navigation skips it so the first step back shows an older query. Entry ids are
+`History.set_live(display_opts.history_id)`, the id `History.save` returned; navigation skips
+that entry wherever it is in the index (`nav_index`: a batch's shown result isn't always the
+newest), so the first step back never shows the live result again. Entry ids are
 `YYYYMMDD_HHMMSS_<microseconds>` and the index orders by them, so they must keep increasing.
 `History.save` encodes the entry with `vim.json.encode` (not `vim.fn.json_encode`, ~5x slower on
 1,000 rows; same decoded table) on the main thread, then `Storage.write_entry_async` writes and
