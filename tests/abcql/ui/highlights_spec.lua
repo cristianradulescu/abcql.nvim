@@ -168,6 +168,24 @@ describe("ui.highlights", function()
     assert.equals(0x00ff00, vim.api.nvim_get_hl(0, { name = name }).fg)
   end)
 
+  it("tints the results bar from Normal towards Title, or uses StatusLine without a background", function()
+    local normal = vim.api.nvim_get_hl(0, { name = "Normal" })
+    local title = vim.api.nvim_get_hl(0, { name = "Title" })
+    vim.api.nvim_set_hl(0, "Normal", { fg = "#ffffff", bg = "#000000" })
+    vim.api.nvim_set_hl(0, "Title", { fg = "#6432ff" })
+    vim.api.nvim_set_hl(0, "AbcqlResultsBar", {})
+    Highlights.setup_results_bar()
+    assert.equals(0x140a33, vim.api.nvim_get_hl(0, { name = "AbcqlResultsBar" }).bg)
+
+    vim.api.nvim_set_hl(0, "Normal", { fg = "#ffffff" })
+    vim.api.nvim_set_hl(0, "AbcqlResultsBar", {})
+    Highlights.setup_results_bar()
+    assert.equals("StatusLine", vim.api.nvim_get_hl(0, { name = "AbcqlResultsBar" }).link)
+
+    vim.api.nvim_set_hl(0, "Normal", normal)
+    vim.api.nvim_set_hl(0, "Title", title)
+  end)
+
   it("marks the sorted header and the filter glyph of a filtered one", function()
     local buf = vim.api.nvim_create_buf(false, true)
     local layout = Format.layouts.minimal

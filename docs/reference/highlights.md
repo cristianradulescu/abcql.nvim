@@ -11,6 +11,7 @@ vim.api.nvim_set_hl(0, "AbcqlNull", { fg = "#7f849c", italic = true })
 
 | Group | Default | Used for |
 |---|---|---|
+| `AbcqlResultsNormal` | `NormalFloat` | Background of the results pane. Link it to `Normal` to give it the editor's background |
 | `AbcqlHeader` | bold | Column headers |
 | `AbcqlHeaderSeparator` | `Comment` | The rule under the header |
 | `AbcqlBorder` | `Comment` | Cell borders (`table_style = "boxed"`), winbar separators |
@@ -45,6 +46,7 @@ vim.api.nvim_set_hl(0, "AbcqlNull", { fg = "#7f849c", italic = true })
 | `AbcqlReadonly` | `DiagnosticWarn` | `[readonly]` |
 | `AbcqlTransaction` | `ErrorMsg` | `● TX open` chip on the editor winbar |
 | `AbcqlChip` | `CursorLine` | Background of the results winbar chips. Text inside a chip uses `AbcqlChip<Name>`, derived from `Abcql<Name>`'s colour on this background (re-derived after `:colorscheme`) |
+| `AbcqlResultsBar` | derived | The band behind the results winbar: `Normal`'s background tinted with `Title`'s colour (`StatusLine` when `Normal` has no background) |
 | `AbcqlRunning` | `DiagnosticInfo` | Running timer |
 | `AbcqlHistory` | `Special` | `↶` of the history chip |
 | `AbcqlTruncated` | `DiagnosticWarn` | `auto LIMIT` / `max_rows` hint when the result may be partial |

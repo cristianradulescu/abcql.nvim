@@ -120,6 +120,9 @@ function M.setup()
   -- group's colour on this background (see chip_group)
   vim.api.nvim_set_hl(0, "AbcqlChip", { link = "CursorLine", default = true })
 
+  -- The results pane's own background, so it doesn't read as more of the editor above it
+  vim.api.nvim_set_hl(0, "AbcqlResultsNormal", { link = "NormalFloat", default = true })
+
   -- Datasource tree
   vim.api.nvim_set_hl(0, "AbcqlTreeTitle", { link = "Title", default = true })
   vim.api.nvim_set_hl(0, "AbcqlTreeIcon", { link = "Special", default = true })
@@ -133,6 +136,7 @@ function M.setup()
   -- Chip variants are derived from the groups above: drop them so they are derived again
   chip_groups = {}
   M.setup_tabs()
+  M.setup_results_bar()
   M.setup_sticky_header()
   M.setup_badges()
 end
@@ -195,6 +199,44 @@ function M.setup_tabs()
     ctermfg = title.ctermfg,
     bold = true,
     underline = true,
+    default = true,
+  })
+end
+
+--- 'winhighlight' of the results window: its background, and its winbar as a full-width band
+M.RESULTS_WINHIGHLIGHT = table.concat({
+  "Normal:AbcqlResultsNormal",
+  "NormalNC:AbcqlResultsNormal",
+  "WinBar:AbcqlResultsBar",
+  "WinBarNC:AbcqlResultsBar",
+}, ",")
+
+--- How much of Title's colour goes into the results winbar's band
+local BAR_TINT = 0.2
+
+--- The results winbar's band: the editor background tinted with Title's colour, so the top edge of
+--- the pane stands out in any colorscheme. StatusLine when there is nothing to mix (a transparent
+--- background, no GUI colours).
+function M.setup_results_bar()
+  local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+  local title = vim.api.nvim_get_hl(0, { name = "Title", link = false })
+  if not (normal.bg and title.fg) then
+    vim.api.nvim_set_hl(0, "AbcqlResultsBar", { link = "StatusLine", default = true })
+    return
+  end
+  local bg = 0
+  for _, unit in ipairs({ 0x10000, 0x100, 1 }) do
+    local from = math.floor(normal.bg / unit) % 256
+    local to = math.floor(title.fg / unit) % 256
+    bg = bg + math.floor(from + (to - from) * BAR_TINT + 0.5) * unit
+  end
+  local status = vim.api.nvim_get_hl(0, { name = "StatusLine", link = false })
+  vim.api.nvim_set_hl(0, "AbcqlResultsBar", {
+    fg = normal.fg,
+    bg = bg,
+    ctermfg = status.ctermfg,
+    ctermbg = status.ctermbg,
+    cterm = status.cterm,
     default = true,
   })
 end

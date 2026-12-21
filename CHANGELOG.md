@@ -31,6 +31,9 @@ breaking change.
 - The Result / Output tabs no longer look like the chips beside them: the active tab is bold,
   underlined text in `Title`'s colour instead of a `PmenuSel` block, and a `│` divides the tabs
   from the chips. `AbcqlTabActive` is now derived from `Title`.
+- The results pane stands apart from the query editor: its winbar is a tinted full-width band
+  (`AbcqlResultsBar`) and the pane has its own background (`AbcqlResultsNormal`, linked to
+  `NormalFloat`).
 
 ### Fixed
 

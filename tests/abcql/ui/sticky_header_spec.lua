@@ -49,7 +49,7 @@ describe("ui.sticky_header", function()
     assert.equals(buf, vim.api.nvim_win_get_buf(f[1]))
     assert.equals(1, vim.api.nvim_win_call(f[1], vim.fn.winsaveview).topline)
     local winhl = vim.wo[f[1]].winhighlight
-    assert.truthy(winhl:find("NormalFloat:Normal", 1, true))
+    assert.truthy(winhl:find("NormalFloat:AbcqlResultsNormal", 1, true))
     assert.truthy(winhl:find("AbcqlHeader:AbcqlStickyHeader", 1, true))
     assert.truthy(winhl:find("AbcqlBorder:AbcqlStickyBorder", 1, true))
     vim.o.winborder = winborder

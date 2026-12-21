@@ -1559,6 +1559,7 @@ local function open_results_window()
   vim.api.nvim_win_set_height(state.results_win, results_height())
   vim.wo[state.results_win].winfixbuf = true
   vim.wo[state.results_win].winbar = state.results_winbar
+  vim.wo[state.results_win].winhighlight = require("abcql.ui.highlights").RESULTS_WINHIGHLIGHT
   state.results_visible = true
   watch_results_window()
 

@@ -41,6 +41,9 @@ results + optional tree layout. There's no multi-instance support.
   `abcql.ui.ResultsBar` and the window width and drops the datasource, then the duration, to fit;
   `state.winbar_args` keeps its inputs so a tab switch or `WinResized` rebuilds it. Text inside a
   chip uses `highlights.chip_group(group)`, a copy of the group on `AbcqlChip`'s background.
+  The bar is a full-width band (`highlights.setup_results_bar`) and the pane has its own background,
+  both applied through the window's `winhighlight` (`highlights.RESULTS_WINHIGHLIGHT`), so the pane
+  doesn't read as more of the editor; the sticky header float uses the same background.
   A history entry adds a `↶ history N/M` chip; while a query runs `ResultsBar.stale` labels the
   previous result, which `UI.set_running` dims with an extmark in its own namespace (`render`
   clears it).

@@ -11,7 +11,7 @@
 local M = {}
 
 M.WINHIGHLIGHT = table.concat({
-  "NormalFloat:Normal",
+  "NormalFloat:AbcqlResultsNormal",
   "AbcqlHeader:AbcqlStickyHeader",
   "AbcqlBorder:AbcqlStickyBorder",
   "AbcqlHeaderSorted:AbcqlStickyHeaderSorted",
