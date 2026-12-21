@@ -633,7 +633,7 @@ right (`g?` lists the results keys).
 
 A top-level `SELECT` (also `WITH ... SELECT` and a `UNION`) without a `LIMIT` of its own is sent
 with `LIMIT n` appended, so the server stops after `n` rows. The SQL in your buffer and in history
-stays as you wrote it; the results winbar shows `auto LIMIT 1000` when a limit was added
+stays as you wrote it; the results winbar shows `auto LIMIT` next to the row count when a limit was added
 (highlighted when the result reached it, i.e. may be partial). The LIMIT is placed before a
 trailing `;`/comment and before `FOR UPDATE`/`FOR SHARE`/`LOCK IN SHARE MODE`.
 

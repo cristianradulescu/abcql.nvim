@@ -31,11 +31,14 @@ Running a query, or moving through history, always shows the Result tab.
 
 ## Winbar
 
-The results winbar shows the Result / Output tabs, then chips:
+The results winbar shows the Result / Output tabs (the active one underlined), a `│` divider, then
+chips:
 
 - the status chip: ✓ / ✗ / ⟳ and the row count (`✓ 1,000 rows`, or `✓ 12/1,000` when a filter
   hides rows), the affected count (`✓ 3 affected`), the error code (`✗ Error 1327 (42000)`), or
   the running timer (`⟳ running 3.2s`);
+- right after it, a chip each: `auto LIMIT` when a LIMIT was added (highlighted when the result
+  reached it) and the duration (`27ms`);
 - `⚠ N warnings` after a write that left warnings;
 - `≡ statement 2 of 3` when the result is one statement of a batch;
 - `↶ history 3/36` while you look at a history entry, so a replayed result can't be taken for a
@@ -44,7 +47,7 @@ The results winbar shows the Result / Output tabs, then chips:
   order they were added;
 - the sort (`▲ total`).
 
-On the right: the datasource and database, `auto LIMIT N`, the duration and a `g? keys` reminder.
+On the right: the datasource and database and a `g? keys` reminder.
 While a query runs: `<C-c> cancel`, and what the dimmed result under it is (`previous result · 10
 rows · 2 min ago`). When the window is narrow the datasource is dropped first, then that label,
 then the duration; the chips stay.
@@ -134,7 +137,7 @@ It lands in history, so `<C-o>` goes back.
 
 A top-level `SELECT` (also `WITH … SELECT` and `UNION`) **without a LIMIT of its own** is sent with
 `LIMIT n` added, so the server stops after `n` rows. The SQL in your buffer and in history stays as
-you wrote it. The winbar shows `auto LIMIT 1000` when a limit was added, highlighted when the
+you wrote it. The winbar shows `auto LIMIT` next to the row count when a limit was added, highlighted when the
 result reached it, which means the result may be partial.
 
 - `n` is the datasource's `auto_limit`, else `query.auto_limit`, else `query.max_rows` (1000).

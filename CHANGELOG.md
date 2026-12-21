@@ -25,6 +25,12 @@ breaking change.
 - After a batch, the Result tab shows the last result that is a table or a write instead of the
   last statement's, so a trailing `COMMIT` no longer hides the `INSERT` or `SELECT` before it.
 - A statement without a result set (`COMMIT`, `SET`, `USE`, DDL) shows `OK` instead of "No results".
+- The results winbar shows `auto LIMIT` (without the number) and the duration as chips right
+  after the row-count chip, instead of `auto LIMIT N` and the duration on the right, so they stay
+  together on a wide window.
+- The Result / Output tabs no longer look like the chips beside them: the active tab is bold,
+  underlined text in `Title`'s colour instead of a `PmenuSel` block, and a `│` divides the tabs
+  from the chips. `AbcqlTabActive` is now derived from `Title`.
 
 ### Fixed
 

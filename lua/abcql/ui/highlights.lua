@@ -110,7 +110,6 @@ function M.setup()
 
   -- Winbar (editor datasource label + results context)
   vim.api.nvim_set_hl(0, "AbcqlWinbarLabel", { link = "Title", default = true })
-  vim.api.nvim_set_hl(0, "AbcqlTabActive", { link = "PmenuSel", default = true })
   vim.api.nvim_set_hl(0, "AbcqlTabInactive", { link = "Comment", default = true })
   vim.api.nvim_set_hl(0, "AbcqlDatasource", { link = "Function", default = true })
   vim.api.nvim_set_hl(0, "AbcqlReadonly", { link = "DiagnosticWarn", default = true })
@@ -133,6 +132,7 @@ function M.setup()
 
   -- Chip variants are derived from the groups above: drop them so they are derived again
   chip_groups = {}
+  M.setup_tabs()
   M.setup_sticky_header()
   M.setup_badges()
 end
@@ -183,6 +183,20 @@ function M.setup_badges()
       ctermbg = color.ctermfg,
     })
   end
+end
+
+--- The active Result/Output tab: Title's colour, bold and underlined in that colour, on the
+--- winbar's own background (no chip background, so tabs and chips don't look alike).
+function M.setup_tabs()
+  local title = vim.api.nvim_get_hl(0, { name = "Title", link = false })
+  vim.api.nvim_set_hl(0, "AbcqlTabActive", {
+    fg = title.fg,
+    sp = title.fg,
+    ctermfg = title.ctermfg,
+    bold = true,
+    underline = true,
+    default = true,
+  })
 end
 
 --- The sticky header float shows the header line alone, without the rule line under it, so it

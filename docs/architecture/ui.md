@@ -35,8 +35,9 @@ results + optional tree layout. There's no multi-instance support.
 - **Editor winbar**: the attached datasource (`Database.winbar_text`), re-applied on `BufWinEnter`
   because `winbar` is window-local. With a persistent session it also shows the session segment,
   right-aligned.
-- **Results winbar**: the Result / Output tabs and chips (status, one per filter, the sort), then
-  datasource / db, `auto LIMIT` and duration on the right. `build_results_winbar` takes an
+- **Results winbar**: the Result / Output tabs (underlined text, `highlights.setup_tabs`), a `│`
+  divider and chips (status, `auto LIMIT`, the duration,
+  one per filter, the sort), then datasource / db on the right. `build_results_winbar` takes an
   `abcql.ui.ResultsBar` and the window width and drops the datasource, then the duration, to fit;
   `state.winbar_args` keeps its inputs so a tab switch or `WinResized` rebuilds it. Text inside a
   chip uses `highlights.chip_group(group)`, a copy of the group on `AbcqlChip`'s background.

@@ -40,7 +40,7 @@ vim.api.nvim_set_hl(0, "AbcqlNull", { fg = "#7f849c", italic = true })
 | Group | Default | Used for |
 |---|---|---|
 | `AbcqlWinbarLabel` | `Title` | The `abcql` label |
-| `AbcqlTabActive` / `AbcqlTabInactive` | `PmenuSel` / `Comment` | Result / Output tabs |
+| `AbcqlTabActive` / `AbcqlTabInactive` | derived / `Comment` | Result / Output tabs; the active one is `Title`'s colour, bold and underlined |
 | `AbcqlDatasource` | `Function` | Datasource name (unless the datasource sets `highlight`) |
 | `AbcqlReadonly` | `DiagnosticWarn` | `[readonly]` |
 | `AbcqlTransaction` | `ErrorMsg` | `● TX open` chip on the editor winbar |

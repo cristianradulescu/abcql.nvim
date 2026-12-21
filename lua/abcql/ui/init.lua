@@ -220,7 +220,7 @@ local STATUS_GLYPHS = {
 ---@field status "ok"|"error"|"running"|nil Outcome glyph of the status chip (no chip before the first query)
 ---@field main abcql.ui.WinbarSegment[]|nil Status chip text after the glyph (row count, "error"...)
 ---@field chips { glyph: string, glyph_group: string, text: string }[]|nil Filter and sort chips
----@field limit abcql.ui.WinbarSegment|nil "auto LIMIT N"
+---@field limit abcql.ui.WinbarSegment|nil "auto LIMIT"
 ---@field duration abcql.ui.WinbarSegment|nil
 ---@field stale abcql.ui.WinbarSegment|nil While a query runs: what the dimmed previous result is
 ---@field note abcql.ui.WinbarSegment[]|nil Last item on the right ("no query yet", "<C-c> cancel")
@@ -258,10 +258,13 @@ local function chip_segments(segments)
   return out
 end
 
+--- Between the Result/Output tabs and the chips
+local TABS_DIVIDER = "  │ "
+
 --- Build the results winbar. Left: the Result/Output tabs, then chips for the status (glyph and
---- row count), each filter and the sort, and the history position. Right: where the result came
---- from, the auto LIMIT, the duration and the keys hint. When the window is too narrow the
---- datasource goes first, then the duration; the chips stay.
+--- row count), the auto LIMIT and the duration, each filter and the sort, and the history
+--- position. Right: where the result came from and the keys hint. When the window is too narrow
+--- the datasource goes first, then the duration; the chips stay.
 --- @param opts abcql.UI.DisplayOpts
 --- @param bar abcql.ui.ResultsBar
 --- @param width number|nil Window width (nil: no dropping)
@@ -270,10 +273,11 @@ local function build_results_winbar(opts, bar, width)
   local tabs = {}
   for _, tab in ipairs({ { "result", "Result" }, { "output", "Output" } }) do
     local group = state.results_tab == tab[1] and "AbcqlTabActive" or "AbcqlTabInactive"
-    table.insert(tabs, { " " .. tab[2] .. " ", group })
+    table.insert(tabs, { tab[2], group })
   end
-  local tabs_text = render_segments({ tabs[1] }) .. " " .. render_segments({ tabs[2] })
-  local left_width = segments_width(tabs) + 3
+  -- Tabs are underlined text, not chips, so they don't read as one more pill
+  local tabs_text = " " .. render_segments({ tabs[1] }) .. "  " .. render_segments({ tabs[2] })
+  local left_width = 1 + segments_width(tabs) + 2 + vim.fn.strdisplaywidth(TABS_DIVIDER)
 
   -- Chips, each rendered on its own; separated by a space
   local chips = {}
@@ -286,11 +290,33 @@ local function build_results_winbar(opts, bar, width)
     end
     table.insert(chips, chip_segments(segs))
   end
-  for _, c in ipairs(bar.chips or {}) do
-    table.insert(chips, chip_segments({ { c.glyph, c.glyph_group }, { " " .. c.text, "AbcqlChip" } }))
-  end
   local left_parts = {}
   for _, segs in ipairs(chips) do
+    table.insert(left_parts, render_segments(segs, true) .. "%*")
+    left_width = left_width + segments_width(segs) + 1
+  end
+  -- Right after the row count they qualify, not across a wide window: one chip each for the
+  -- auto LIMIT and the duration. Filled in once it is known whether the duration fits.
+  local facts_index = #left_parts + 1
+  local show_duration = bar.duration ~= nil
+  local function facts_chips()
+    local out = {}
+    for _, seg in ipairs({ bar.limit or false, show_duration and bar.duration or false }) do
+      if seg then
+        table.insert(out, chip_segments({ seg }))
+      end
+    end
+    return out
+  end
+  local function facts_width()
+    local total = 0
+    for _, segs in ipairs(facts_chips()) do
+      total = total + segments_width(segs) + 1
+    end
+    return total
+  end
+  for _, c in ipairs(bar.chips or {}) do
+    local segs = chip_segments({ { c.glyph, c.glyph_group }, { " " .. c.text, "AbcqlChip" } })
     table.insert(left_parts, render_segments(segs, true) .. "%*")
     left_width = left_width + segments_width(segs) + 1
   end
@@ -311,12 +337,10 @@ local function build_results_winbar(opts, bar, width)
   local label = datasource_label(opts.datasource)
   local items = {
     datasource = label and { label, opts.datasource.highlight or "AbcqlDatasource" } or nil,
-    limit = bar.limit,
-    duration = bar.duration,
     stale = bar.stale,
     note = bar.note,
   }
-  local order = { "datasource", "limit", "duration", "stale", "note" }
+  local order = { "datasource", "stale", "note" }
   local keys_width = vim.fn.strdisplaywidth("  g? keys ")
   local function right_segments()
     local segs = {}
@@ -335,13 +359,23 @@ local function build_results_winbar(opts, bar, width)
     return segs
   end
   for _, key in ipairs({ "datasource", "stale", "duration" }) do
-    if width and left_width + segments_width(right_segments()) + keys_width > width then
-      items[key] = nil
+    if width and left_width + facts_width() + segments_width(right_segments()) + keys_width > width then
+      if key == "duration" then
+        show_duration = false
+      else
+        items[key] = nil
+      end
     end
+  end
+  for i, segs in ipairs(facts_chips()) do
+    table.insert(left_parts, facts_index + i - 1, render_segments(segs, true) .. "%*")
   end
 
   -- %< truncates the chips, never the tabs, when the window is still too narrow
-  local left = tabs_text .. "%<  " .. table.concat(left_parts, " ")
+  local left = tabs_text
+  if #left_parts > 0 then
+    left = left .. "%<" .. render_segments({ { TABS_DIVIDER, "AbcqlBorder" } }) .. table.concat(left_parts, " ")
+  end
   local right = right_segments()
   return left .. "%=" .. (#right > 0 and render_segments(right) or "") .. "  " .. KEYS_LABEL
 end
@@ -370,7 +404,7 @@ local function rebuild_results_winbar()
   end
 end
 
---- Plain-text summary of a bar: "2/1,000 • auto LIMIT 1000 • 27ms"
+--- Plain-text summary of a bar: "2/1,000 • auto LIMIT • 27ms"
 --- @param bar abcql.ui.ResultsBar
 --- @return string
 local function bar_summary(bar)
@@ -2399,9 +2433,7 @@ local function render(buf, results, opts, keep_position)
     status = "ok",
     main = main,
     chips = chips,
-    limit = results.auto_limit
-        and { string.format("auto LIMIT %d", results.auto_limit), limit_hit and "AbcqlTruncated" or "AbcqlFooter" }
-      or nil,
+    limit = results.auto_limit and { "auto LIMIT", limit_hit and "AbcqlTruncated" or "AbcqlFooter" } or nil,
     duration = results.duration_ms and { format_duration(results.duration_ms), "AbcqlDuration" } or nil,
   }
 
