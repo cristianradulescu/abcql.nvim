@@ -9,8 +9,9 @@ The results panel opens below the editor when a query runs. `:AbcqlResultsToggle
 
 - **Result**: the table, the affected-rows message, or the error (see [Outcomes](#outcomes)).
 - **Output**: the query log of this Neovim session, newest last. Every run is one entry: a
-  header (when, the datasource and database, a persistent session's connection and whether a
-  transaction is open, the number of statements), then each statement exactly as it was sent
+  header (when it started, in local time with the UTC offset: `2026-12-22 14:29:31+02:00`; the
+  datasource and database, a persistent session's connection and whether a transaction is open,
+  the number of statements), then each statement exactly as it was sent
   (including an added `LIMIT`), with its own outcome on the line below it: `✓ 3 rows • auto LIMIT
   1000 • 5ms`, `✓ 1 row affected`, `✓ OK` for a statement without a result set (`COMMIT`, `SET`,
   DDL), `✗` and the error, or `– not run` for the statements after the one that failed. A batch

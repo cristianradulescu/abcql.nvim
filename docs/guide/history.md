@@ -33,7 +33,8 @@ In the picker, choose an entry, then:
 - **show** the stored result.
 
 With a `vim.ui.select` that supports previews (`preview_item`, Neovim 0.12.2+, for example
-fzf-lua), the preview shows the whole query, where and when it ran, and its outcome or error.
+fzf-lua), the preview shows the whole query, where and when it ran (local time with its UTC offset,
+`2026-12-22 14:29:31+02:00`), and its outcome or error.
 
 Stepping back from a fresh result goes straight to the previous query, not to the result you're
 already looking at.

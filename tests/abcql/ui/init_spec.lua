@@ -283,7 +283,10 @@ describe("UI", function()
         statements = { { sql = "START TRANSACTION" }, { sql = "INSERT INTO t VALUES (1)" }, { sql = "COMMIT" } },
       })
       local running = output_lines()
-      assert.is_not_nil(running[1]:find("^%-%- %d+%-%d+%-%d+ %d+:%d+:%d+ • dev/shop • 3 statements$"), running[1])
+      assert.is_not_nil(
+        running[1]:find("^%-%- %d+%-%d+%-%d+ %d+:%d+:%d+[+-]%d%d:%d%d • dev/shop • 3 statements$"),
+        running[1]
+      )
       assert.are.equal("-- ⟳ running… (<C-c> cancel)", running[#running])
 
       OutputLog.finish(id, {

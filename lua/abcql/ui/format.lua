@@ -82,6 +82,14 @@ function M.format_duration(ms)
   end
 end
 
+--- Format a time in the local zone with its UTC offset (RFC 3339, with a space instead of the "T")
+--- @param time number Seconds since the epoch, as os.time() returns
+--- @return string Formatted time (e.g., "2026-12-22 14:29:31+02:00")
+function M.format_timestamp(time)
+  local offset = os.date("%z", time):gsub("^([+-]%d%d)(%d%d)$", "%1:%2")
+  return os.date("%Y-%m-%d %H:%M:%S", time) .. offset
+end
+
 --- Format a count with thousands separators
 --- @param count number
 --- @return string Formatted number (e.g., "1,234,567")

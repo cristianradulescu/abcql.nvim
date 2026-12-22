@@ -628,6 +628,10 @@ describe("History picker helpers", function()
         timestamp = os.time({ year = 2026, month = 12, day = 2, hour = 14, min = 29, sec = 31 }),
         result = { row_count = 50000, duration_ms = 312 },
       })
+      -- The UTC offset depends on the machine's time zone
+      local without_offset, offsets = lines[2]:gsub("(%d%d:%d%d:%d%d)[+-]%d%d:%d%d", "%1")
+      assert.are.equal(1, offsets, lines[2])
+      lines[2] = without_offset
       assert.are.same({
         "-- dev / employees",
         "-- 2026-12-02 14:29:31 • 50,000 rows • 312ms",

@@ -618,7 +618,8 @@ The results panel has two tabs, switched with `o`:
 - **Output**: the query log of this Neovim session, newest last. Each run lists every statement
   exactly as it was sent (including an added `LIMIT`) with its own outcome below it (`✓ 3 rows`,
   `✓ 1 row affected`, `✓ OK` for `COMMIT`/`SET`/DDL, `✗` and the error, `– not run` after a
-  failure), under a header with the time, datasource and persistent session. `<CR>` on a
+  failure), under a header with the local time and its UTC offset (`2026-12-22 14:29:31+02:00`),
+  datasource and persistent session. `<CR>` on a
   statement shows its result, `gd` jumps to it in the editor. It keeps the last 500 runs in
   memory; `:AbcqlOutputClear` empties it.
 

@@ -131,7 +131,7 @@ local function render_entry(entry, first)
   if not first then
     add("", nil, false)
   end
-  local header = { os.date("%Y-%m-%d %H:%M:%S", entry.time) }
+  local header = { require("abcql.ui.format").format_timestamp(entry.time) }
   if entry.label then
     table.insert(header, entry.label)
   end

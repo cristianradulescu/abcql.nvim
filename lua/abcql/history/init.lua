@@ -330,7 +330,7 @@ function History.preview_lines(entry)
 
   local facts = {}
   if entry.timestamp then
-    table.insert(facts, os.date("%Y-%m-%d %H:%M:%S", entry.timestamp))
+    table.insert(facts, require("abcql.ui.format").format_timestamp(entry.timestamp))
   end
   local result = type(entry.result) == "table" and entry.result or nil
   if entry.error == nil or entry.error == vim.NIL then
