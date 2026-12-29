@@ -48,10 +48,11 @@ chips:
   order they were added;
 - the sort (`▲ total`).
 
-On the right: the datasource and database and a `g? keys` reminder.
+On the right: `☰ vertical` when results are shown [vertically](#vertical-results), the datasource and
+database, and a `g? keys` reminder.
 While a query runs: `<C-c> cancel`, and what the dimmed result under it is (`previous result · 10
 rows · 2 min ago`). When the window is narrow the datasource is dropped first, then that label,
-then the duration; the chips stay.
+then the duration; the chips stay. `☰ vertical` goes before all of them.
 
 ## Outcomes
 
@@ -80,14 +81,43 @@ then the duration; the chips stay.
   have a [highlight group](/reference/highlights).
 - When the header scrolls out of view, a sticky copy stays pinned at the top of the window.
 
+## Vertical results
+
+`x` switches between the grid, which is the default, and one block per record with a line per field,
+like mysql's `\G` or psql's `\x`. It suits wide rows, narrow splits and single-row lookups.
+
+```
+  7 ──────────────────────────────────────────── 7 of 1,000
+       emp_no  10007
+    last_name  Zielinski
+    hire_date  1989-02-10
+  8 ───────────────────────────────────────────────────────
+       emp_no  10008
+```
+
+- The cursor stays on the same record and column when you switch.
+- Vertical applies to the results that follow, and to history, until you press `x` again or close the
+  UI.
+- Every key works on the field under the cursor, from anywhere on its line. On a record line there
+  is no field, but `yr` yanks the record. `j` / `k` move by field, and `]r` / `[r` go to the same field of
+  the next / previous record.
+- The record line stays pinned at the top while its fields scroll, with the record's position among
+  the rows shown (after filtering).
+- Long values wrap under the value column, up to 1,000 characters; `K` shows the rest. Newlines
+  are drawn as spaces, as in the grid. Field names are cut at 30 columns.
+- `ui.table_style`, `ui.cell_max_width` and `ui.row_numbers` only affect the grid. Export doesn't
+  depend on the view.
+
 ## Keys
 
 | Key | Action |
 |---|---|
 | `o` | Switch between the Result and Output tabs |
+| `x` | Switch between the grid and [vertical results](#vertical-results) |
 | `K` / `<CR>` | Show the full cell value in a float sized to it (`y` yanks it, `gf` follows the key, keys in its footer). A short value goes in the title (`dept_no = d009`). For a foreign-key cell the referenced row is shown too |
 | `yc` / `yr` / `yC` | Yank the cell / row / column: asks for an export format and copies the result to the clipboard |
 | `<Tab>` / `<S-Tab>` | Next / previous cell |
+| `]r` / `[r` | Same column in the next / previous row or record (takes a count) |
 | `gf` | Follow the cell's foreign key (run a query for the referenced row) |
 | `s` | Sort by the column under the cursor (asc → desc → off) |
 | `=` / `!` | Keep / drop rows whose value equals the cell under the cursor |

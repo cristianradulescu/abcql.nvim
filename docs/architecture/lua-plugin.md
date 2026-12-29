@@ -43,6 +43,7 @@ flowchart TB
     view["ui.view"]
     tree["ui.tree"]
     status["ui.status"]
+    vertical["ui.vertical"]
     sticky["ui.sticky_header"]
     hl["ui.highlights"]
   end
@@ -63,7 +64,7 @@ flowchart TB
   session --> bks
   adapter --> secret --> bk
   adapter --> bk
-  ui --> view & tree & status & sticky & hl
+  ui --> view & vertical & tree & status & sticky & hl
   ui --> follow --> lsp
   exp --> bk
   hist --> fs
@@ -113,8 +114,9 @@ flowchart TB
 | `ui.view` | Pure: turns `{sort, filters}` into row indices. Never mutates the result |
 | `ui.tree` | The datasource tree: node cache, lazy loading, `describe`, `TREE_KEYMAPS` |
 | `ui.status` | Run markers (sign or line) for the last run |
-| `ui.sticky_header` | A float that shows the header row once it scrolls out of view |
-| `ui.format` | Table layouts (minimal / boxed) |
+| `ui.vertical` | The vertical view: a result's lines, their highlights, and which record and field a line is |
+| `ui.sticky_header` | A float that shows the header row (or a vertical result's record line) once it scrolls out of view |
+| `ui.format` | Grid layouts (minimal / boxed) |
 | `ui.highlights` | Group definitions and the extmark helper `highlights.add` |
 
 ### Other

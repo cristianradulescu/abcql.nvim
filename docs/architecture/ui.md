@@ -67,7 +67,7 @@ flowchart LR
   resp["QueryResult<br/>(state.current_results,<br/>never modified)"] --> view["ui.view<br/>sort + filters<br/>→ row indices"]
   view --> render["render()<br/>widths, lines,<br/>extmark highlights"]
   render --> buf["results_buf"]
-  render --> st["state.current_widths<br/>state.table_top_line<br/>state.visible_rows"]
+  render --> st["state.current_widths<br/>state.table_top_line<br/>(or state.vertical)<br/>state.visible_rows"]
   st --> keys["K · yc/yr/yC · Tab · gf<br/>map cursor → cell"]
 ```
 
@@ -83,6 +83,27 @@ flowchart LR
   changes the table rendering must keep these in sync.
 - Export goes through `UI.get_visible_results()` (the view's rows), not
   `UI.get_current_results()`.
+
+### Grid and vertical
+
+`state.results_view` (`"grid"` or `"vertical"`, toggled by `x`) says how tables are drawn; it outlives a
+result and is reset by `UI.close`. `render` calls `grid_table` or `vertical_table`, which return the lines
+and a function that highlights them. A vertical result sets `state.vertical` (an
+`abcql.ui.VerticalLayout`) and leaves the grid's geometry unset, so `state.vertical ~= nil` means the
+buffer shows one.
+
+- **One buffer line per field**, plus the record line, so `Vertical.locate` / `line_of` map a line to a
+  record and a field by arithmetic. `cell_at` is the one lookup the cell features use for both views.
+- **Nothing depends on the window width.** Long values wrap under the value column with
+  `breakindentopt=column:N`, and the rule on a record line is overlay virtual text as long as the
+  screen is wide, cut at the window's edge. `WinResized` re-renders only when the window outgrew it.
+- **Window options** go through `apply_results_win_options`, called on every buffer swap and render: the
+  Output tab and a vertical result wrap, the grid doesn't, and the user's own values
+  (`state.results_win_options`, read when the window opens) come back for the others. The Result tab
+  keeps `scrolloff` at 1 or more, because the sticky line covers the first line of the window.
+- **The pinned record line** (`StickyHeader.update_record`) is drawn in a scratch buffer: it says
+  `7 of 1,000`, which the record line in the buffer doesn't.
+- `UI.refresh_view` keeps the cursor on its record and field (`restore_cursor`), across the switch too.
 
 ## Tabs
 

@@ -294,6 +294,27 @@ local function is_boolean(str)
   return lower == "true" or lower == "false" or lower == "1" or lower == "0"
 end
 
+--- Highlight group of a cell, by the type its value looks like
+--- @param cell any
+--- @return string
+function M.cell_group(cell)
+  -- only SQL NULL: a text value 'NULL' is highlighted as the string it is
+  if Nulls.is_null(cell) then
+    return "AbcqlNull"
+  end
+  local text = Nulls.text(cell)
+  if is_boolean(text) then
+    return "AbcqlBoolean"
+  elseif M.is_number(text) then
+    return "AbcqlNumber"
+  elseif is_date(text) then
+    return "AbcqlDate"
+  elseif is_binary(text) then
+    return "AbcqlBinary"
+  end
+  return "AbcqlString"
+end
+
 --- Find where each column's cell starts and ends in a rendered table line
 --- Walks the line by display width (prefix, then width + separator per column), so multibyte text
 --- in earlier cells doesn't skew the offsets.
@@ -424,26 +445,9 @@ function M.apply_highlights(buf, results, line_offset, widths, layout, marks)
 
     -- Byte offsets are per line: a cell can hold multibyte text that shifts the columns after it
     for i, info in ipairs(M.column_starts(text, widths, layout)) do
-      local cell = row[i]
-      local cell_str = Nulls.text(cell)
       local s, e = content_range(text, info)
       if s then
-        local cell_hl
-        -- only SQL NULL: a text value 'NULL' is highlighted as the string it is
-        if Nulls.is_null(cell) then
-          cell_hl = "AbcqlNull"
-        elseif is_boolean(cell_str) then
-          cell_hl = "AbcqlBoolean"
-        elseif M.is_number(cell_str) then
-          cell_hl = "AbcqlNumber"
-        elseif is_date(cell_str) then
-          cell_hl = "AbcqlDate"
-        elseif is_binary(cell_str) then
-          cell_hl = "AbcqlBinary"
-        else
-          cell_hl = "AbcqlString"
-        end
-        M.add(buf, cell_hl, line_num, s, e)
+        M.add(buf, M.cell_group(row[i]), line_num, s, e)
       end
     end
   end

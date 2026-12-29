@@ -49,6 +49,7 @@ up to date when a feature lands, changes scope or is dropped.
 | Feature | Status | Notes |
 |---|---|---|
 | Table with type highlighting, row numbers, sticky header | ✅ | `minimal` / `boxed` styles |
+| Vertical results, one line per field (`x`) | ✅ | Switched by key; no setting for the default and no automatic mode |
 | Primary / foreign key marks in the results header | ❌ | The tree and `K` show them |
 | Result / Output tabs | ✅ | Output is the session's query log: every statement with its own outcome |
 | Error location (`file:line:col`, caret, editor diagnostic, `gd`) | 🟡 | Exact spot only when the message names one: MySQL's `near '…'`, or a name occurring once in the statement |

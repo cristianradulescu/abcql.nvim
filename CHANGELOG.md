@@ -11,6 +11,13 @@ breaking change.
 
 ### Added
 
+- Vertical results, like mysql's `\G` or psql's `\x`: `x` in the Result tab switches between the
+  grid and one block per record with a line per field, for wide rows, narrow splits and single-row
+  lookups. Long values wrap under the value column, the record line stays pinned while its fields
+  scroll (`7 of 1,000`), and the cursor stays on the same record and column when switching. The
+  grid is still the default; vertical applies to the results that follow until `x` is pressed again
+  or the UI is closed.
+- `]r` / `[r` in the Result tab go to the same column of the next / previous row or record.
 - `:AbcqlOutputClear` empties the Output tab's query log.
 - In the Output tab, `<CR>` shows the result of the statement under the cursor (`<C-o>`/`<C-i>`
   go on from there) and `gd` jumps to that statement in the editor.
@@ -39,6 +46,7 @@ breaking change.
 
 ### Fixed
 
+- The sticky header of the results grid no longer covers the row the cursor is on.
 - The Output tab no longer says a batch was "sent with an auto LIMIT" when none of its statements
   got one.
 

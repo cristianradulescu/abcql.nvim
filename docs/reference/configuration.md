@@ -53,9 +53,9 @@ require("abcql").setup({
 | `results_height` | `0.4` | Results panel height: a fraction of the screen when below 1, otherwise lines |
 | `tree_width` | `0.3` | Tree panel width: a fraction of the screen when below 1, otherwise columns |
 | `icons` | `true` | Nerd Font icons in the tree |
-| `cell_max_width` | `50` | Maximum column width in the results table |
-| `table_style` | `"minimal"` | `"minimal"` or `"boxed"` |
-| `row_numbers` | `true` | Row-number gutter in results |
+| `cell_max_width` | `50` | Maximum column width in the results grid |
+| `table_style` | `"minimal"` | Results grid: `"minimal"` or `"boxed"` |
+| `row_numbers` | `true` | Row-number gutter in the results grid |
 | `run_marker` | `"sign"` | How the last run statements are marked: `"sign"` (sign-column bar and coloured line numbers) or `"line"` (line background) |
 
 ## `query`

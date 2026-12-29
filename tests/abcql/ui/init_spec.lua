@@ -807,6 +807,295 @@ describe("UI", function()
     end)
   end)
 
+  describe("vertical view", function()
+    local original_select_ui
+
+    --- The results window, whichever of its tabs is shown
+    local function results_win()
+      local win = vim.fn.bufwinid(vim.fn.bufnr("[abcql] Query Results"))
+      return win ~= -1 and win or vim.fn.bufwinid(vim.fn.bufnr("[abcql] Query Output"))
+    end
+
+    --- Press keys in the results window with the cursor on a line (and byte column)
+    local function press(keys, line, col)
+      local win = results_win()
+      vim.api.nvim_set_current_win(win)
+      if line then
+        vim.api.nvim_win_set_cursor(win, { line, col or 0 })
+      end
+      -- Not :normal, which skips a leading <Tab>
+      vim.api.nvim_feedkeys(keys, "mx", false)
+    end
+
+    local function cursor()
+      return vim.api.nvim_win_get_cursor(results_win())
+    end
+
+    --- Text from the cursor to the end of its line
+    local function under_cursor()
+      local at = cursor()
+      return results_lines()[at[1]]:sub(at[2] + 1)
+    end
+
+    --- The sticky line's text, nil when it is hidden
+    local function sticky_text()
+      vim.api.nvim_exec_autocmds("WinScrolled", { pattern = tostring(results_win()) })
+      for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+        if vim.api.nvim_win_get_config(win).relative ~= "" then
+          return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, 1, false)[1]
+        end
+      end
+      return nil
+    end
+
+    before_each(function()
+      original_select_ui = vim.ui.select
+      UI.open()
+      UI.display({
+        headers = { "id", "name", "total" },
+        rows = { { "1", "b", "10" }, { "2", "a", "9" }, { "3", "c", vim.NIL } },
+        row_count = 3,
+        typed_nulls = true,
+      })
+    end)
+
+    after_each(function()
+      vim.ui.select = original_select_ui
+    end)
+
+    it("switches between the grid and one block per record with x", function()
+      local grid = results_lines()
+      assert.is_nil(plain_winbar():find("vertical", 1, true))
+      press("x")
+      assert.are.same({
+        " 1 ",
+        "      id  1",
+        "    name  b",
+        "   total  10",
+        " 2 ",
+        "      id  2",
+        "    name  a",
+        "   total  9",
+        " 3 ",
+        "      id  3",
+        "    name  c",
+        "   total  NULL",
+      }, results_lines())
+      assert.is_not_nil(plain_winbar():find("☰ vertical", 1, true))
+      assert.are.equal("3 rows", summary())
+      press("x")
+      assert.are.same(grid, results_lines())
+      assert.is_nil(plain_winbar():find("vertical", 1, true))
+    end)
+
+    it("keeps the cursor on the same record and column when switching", function()
+      local name_col = results_lines()[1]:find("name", 1, true) - 1
+      press("x", 4, name_col)
+      assert.are.same({ 7, 10 }, cursor())
+      assert.are.equal("a", under_cursor())
+      press("x")
+      assert.are.same({ 4, name_col }, cursor())
+    end)
+
+    it("starts on the record's first field when switched from the row-number gutter", function()
+      press("x", 4, 0)
+      assert.are.same({ 6, 10 }, cursor())
+      assert.are.equal(5, vim.fn.line("w0", results_win()))
+    end)
+
+    it("wraps long values under the value column, and puts the options back", function()
+      local win = results_win()
+      local before = { vim.wo[win].breakindent, vim.wo[win].breakindentopt, vim.wo[win].linebreak }
+      press("x")
+      assert.is_true(vim.wo[win].wrap)
+      assert.is_true(vim.wo[win].breakindent)
+      assert.are.equal("column:10", vim.wo[win].breakindentopt)
+      -- The Output tab wraps its own way
+      press("o")
+      assert.is_true(vim.wo[win].wrap)
+      assert.are.same(before, { vim.wo[win].breakindent, vim.wo[win].breakindentopt, vim.wo[win].linebreak })
+      press("o")
+      assert.are.equal("column:10", vim.wo[win].breakindentopt)
+      press("x")
+      assert.is_false(vim.wo[win].wrap)
+      assert.are.same(before, { vim.wo[win].breakindent, vim.wo[win].breakindentopt, vim.wo[win].linebreak })
+    end)
+
+    it("applies to the results that follow, until the UI is closed", function()
+      press("x")
+      UI.display({ headers = { "a" }, rows = { { "7" } }, row_count = 1 })
+      assert.are.same({ " 1 ", "   a  7" }, results_lines())
+      UI.toggle_results()
+      UI.toggle_results()
+      assert.are.same({ " 1 ", "   a  7" }, results_lines())
+      assert.are.equal("column:6", vim.wo[results_win()].breakindentopt)
+      UI.close()
+      sql_buffer()
+      UI.open()
+      UI.display({ headers = { "a" }, rows = { { "7" } }, row_count = 1 })
+      assert.are.equal(" 1  7 ", results_lines()[3])
+    end)
+
+    it("leaves errors and writes alone, but can be switched on from one", function()
+      UI.display("boom")
+      press("x")
+      assert.is_not_nil(plain_winbar():find("☰ vertical", 1, true))
+      assert.is_false(vim.wo[results_win()].wrap)
+      assert.is_not_nil(table.concat(results_lines(), "\n"):find("boom", 1, true))
+      UI.display({ headers = { "a" }, rows = { { "7" } }, row_count = 1 })
+      assert.are.same({ " 1 ", "   a  7" }, results_lines())
+    end)
+
+    it("moves by field with <Tab>, past the record lines and around the ends", function()
+      press("x")
+      local tab = vim.keycode("<Tab>")
+      local s_tab = vim.keycode("<S-Tab>")
+      press(tab, 1)
+      assert.are.same({ 2, 10 }, cursor())
+      press(tab, 4)
+      assert.are.same({ 6, 10 }, cursor())
+      press(s_tab, 6)
+      assert.are.same({ 4, 10 }, cursor())
+      press(s_tab, 5)
+      assert.are.same({ 4, 10 }, cursor())
+      press(s_tab, 1)
+      assert.are.same({ 12, 10 }, cursor())
+      press(tab, 12)
+      assert.are.same({ 2, 10 }, cursor())
+    end)
+
+    it("moves to the same field of the next and previous record with ]r and [r", function()
+      press("x")
+      press("]r", 3, 10)
+      assert.are.same({ 7, 10 }, cursor())
+      press("]r")
+      press("]r")
+      assert.are.same({ 11, 10 }, cursor())
+      press("2[r")
+      assert.are.same({ 3, 10 }, cursor())
+      press("[r")
+      assert.are.same({ 3, 10 }, cursor())
+      press("]r", 5)
+      assert.are.same({ 9, 0 }, cursor())
+    end)
+
+    it("moves by row with ]r and [r in the grid too", function()
+      local name_col = results_lines()[1]:find("name", 1, true) - 1
+      press("]r", 1, name_col)
+      assert.are.same({ 3, name_col }, cursor())
+      press("9]r")
+      assert.are.same({ 5, name_col }, cursor())
+      press("[r")
+      assert.are.same({ 4, name_col }, cursor())
+      press("[r", 1, name_col)
+      assert.are.same({ 1, name_col }, cursor())
+    end)
+
+    it("sorts and filters by the field under the cursor, staying on it", function()
+      press("x")
+      press("s", 3) -- on the name, not the value
+      assert.are.equal("3 rows • ▲ name", summary())
+      assert.are.equal("   name ▲  a", results_lines()[3])
+      assert.are.equal("a", under_cursor())
+      press("X")
+      press("=", 7)
+      assert.are.equal("1/3 • ≈ name = 'a'", summary())
+      assert.are.same({ " 1 ", "       id  2", "   ≈ name  a", "    total  9" }, results_lines())
+      assert.are.equal("a", under_cursor())
+      assert.are.same(
+        { "", "    2 rows hidden by the filter · F drop the last · X clear all" },
+        virtual_lines()[1][2]
+      )
+      press("=", 1) -- a record line has no field
+      assert.are.equal("1/3 • ≈ name = 'a'", summary())
+    end)
+
+    it("says when no row matches the filter, and comes back from it", function()
+      local original_input = vim.ui.input
+      vim.ui.input = function(_, on_confirm)
+        on_confirm("zzz")
+      end
+      press("x")
+      press("f")
+      vim.ui.input = original_input
+      assert.are.same({ " No rows match the filter" }, results_lines())
+      press("]r")
+      press(vim.keycode("<Tab>"))
+      press("F")
+      assert.are.equal(12, #results_lines())
+    end)
+
+    it("yanks the field, the record (from its record line too) and the column", function()
+      vim.ui.select = function(_, _, on_choice)
+        on_choice("tsv")
+      end
+      press("x")
+      press("yc", 7)
+      assert.are.equal("name\na\n", vim.fn.getreg('"'))
+      press("yr", 5)
+      assert.are.equal("id\tname\ttotal\n2\ta\t9\n", vim.fn.getreg('"'))
+      press("yC", 7)
+      assert.are.equal("name\nb\na\nc\n", vim.fn.getreg('"'))
+    end)
+
+    it("pins the record line while its fields scroll, and keeps the cursor off it", function()
+      local rows = {}
+      for i = 1, 1200 do
+        rows[i] = { tostring(i), "n" .. i, "t" }
+      end
+      UI.display({ headers = { "id", "name", "total" }, rows = rows, row_count = 1200 })
+      press("x")
+      assert.is_nil(sticky_text())
+      local win = results_win()
+      vim.api.nvim_win_call(win, function()
+        vim.fn.winrestview({ topline = 4 * 6 + 3, lnum = 4 * 6 + 6 })
+      end)
+      local text = sticky_text()
+      assert.are.equal(vim.api.nvim_win_get_width(win), vim.fn.strdisplaywidth(text))
+      assert.is_not_nil(text:find("^    7 ─"))
+      assert.is_not_nil(text:find("─ 7 of 1,200 $"))
+      press("H")
+      assert.are.equal(4 * 6 + 4, cursor()[1])
+      -- Back to the grid: its own sticky header, over the same record
+      press("x")
+      assert.are.equal("1", results_lines()[3]:match("^%s*%d+%s+(%d+)"))
+      assert.is_not_nil(results_lines()[cursor()[1]]:find(" n7 ", 1, true))
+    end)
+
+    it("follows the foreign key of the field under the cursor", function()
+      local Follow = require("abcql.db.follow")
+      local original_follow = Follow.follow
+      local called
+      Follow.follow = function(_, _, _, results, row_idx, col_idx)
+        called = { results.headers[col_idx], results.rows[row_idx][col_idx] }
+      end
+      UI.display({ headers = { "id", "customer_id" }, rows = { { "1", "42" }, { "2", "43" } }, row_count = 2 }, nil, {
+        query = "SELECT * FROM orders",
+        history_position = "history 1/1",
+        datasource = { name = "dev", adapter = { config = { database = "shop" } } },
+      })
+      press("x")
+      press("gf", 6)
+      Follow.follow = original_follow
+      assert.are.same({ "customer_id", "43" }, called)
+    end)
+  end)
+
+  describe("sticky grid header", function()
+    it("never covers the cursor", function()
+      UI.open()
+      local rows = {}
+      for i = 1, 100 do
+        rows[i] = { tostring(i) }
+      end
+      UI.display({ headers = { "id" }, rows = rows, row_count = 100 })
+      local win = vim.fn.bufwinid(vim.fn.bufnr("[abcql] Query Results"))
+      vim.api.nvim_set_current_win(win)
+      vim.cmd("normal! 50GztH")
+      assert.is_true(vim.api.nvim_win_get_cursor(win)[1] > vim.fn.line("w0", win))
+    end)
+  end)
+
   describe("history navigation", function()
     local original_stdpath, data_dir, History
 

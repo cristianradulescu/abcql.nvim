@@ -9,9 +9,11 @@ tree. The `<leader>S…` mappings used in these docs come from the
 | Key | Action |
 |---|---|
 | `o` | Switch between the Result and Output tabs |
+| `x` | Switch between the grid and [vertical results](/guide/results#vertical-results) |
 | `K` / `<CR>` | Full cell value in a float (`y` yanks it, `gf` follows the key), plus the referenced row for a foreign key |
 | `yc` / `yr` / `yC` | Copy the cell / row / column in a chosen export format |
 | `<Tab>` / `<S-Tab>` | Next / previous cell |
+| `]r` / `[r` | Same column in the next / previous row or record (takes a count) |
 | `gf` | Follow the cell's foreign key |
 | `s` | Sort by the column (asc → desc → off) |
 | `=` / `!` | Keep / drop rows equal to the cell |

@@ -23,6 +23,7 @@ Full user and developer documentation (guides, reference, architecture, processe
   and always ask for confirmation before running
 - Results panel with cell popup/yank, cell motions, row cap, and a context winbar
   (datasource, statement, row count, duration)
+- Results as a grid or vertically, one line per field (`x`), for wide rows
 - Schema and table explorer (toggle with `<leader>ST`; hidden by default) with reload, filter,
   and yank/insert of qualified names
 - Query history with a picker to re-run or paste past queries
@@ -630,6 +631,27 @@ Running a query, or moving through history, always shows the Result tab. The win
 tabs, the datasource/database, and the row count and duration, with a `g? keys` reminder on the
 right (`g?` lists the results keys).
 
+#### Vertical results
+
+`x` switches the result between the grid (the default) and one block per record, like mysql's `\G`
+or psql's `\x`:
+
+```
+  7 ──────────────────────────────────────────── 7 of 1,000
+       emp_no  10007
+    last_name  Zielinski
+    hire_date  1989-02-10
+  8 ───────────────────────────────────────────────────────
+       emp_no  10008
+```
+
+The cursor stays on the same record and column. Vertical applies to the results that follow too
+(the winbar says `☰ vertical`), until you press `x` again or close the UI. All the keys below work on
+the field under the cursor, from anywhere on its line; `]r` / `[r` go to the same field of the next /
+previous record. Long values wrap under the value column (up to 1,000 characters, `K` shows the
+rest) and field names are cut at 30 columns. `ui.table_style`, `ui.cell_max_width` and
+`ui.row_numbers` only affect the grid.
+
 #### Row limits
 
 A top-level `SELECT` (also `WITH ... SELECT` and a `UNION`) without a `LIMIT` of its own is sent
@@ -652,9 +674,11 @@ trailing `;`/comment and before `FOR UPDATE`/`FOR SHARE`/`LOCK IN SHARE MODE`.
 | Key             | Action                                                |
 |-----------------|-------------------------------------------------------|
 | `o`             | Switch between the Result and Output tabs             |
+| `x`             | Switch between the grid and vertical results (one line per field) |
 | `K` / `<CR>`    | Open the full cell value in a float sized to it (`y` yanks it, `gf` follows the key) |
 | `yc` / `yr` / `yC` | Yank the cell / row / column under the cursor: asks for an export format (same as `:AbcqlExportCopy`) and copies it to the clipboard |
 | `<Tab>` / `<S-Tab>` | Move to the next / previous cell                  |
+| `]r` / `[r`     | Same column in the next / previous row or record (takes a count) |
 | `gf`            | Follow the foreign key of the cell (show the referenced row) |
 | `s`             | Sort by the column under the cursor (asc → desc → off) |
 | `=` / `!`       | Keep / drop rows equal to the cell under the cursor   |

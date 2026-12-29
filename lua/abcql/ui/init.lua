@@ -62,6 +62,16 @@ local state = {
   -- Layout the current table was rendered with (abcql.ui.format.layouts)
   current_layout = nil,
 
+  -- How result tables are drawn: "grid" (one line per row) or "vertical" (one block per record).
+  -- Kept for the results that follow, until toggled again or the UI is closed
+  results_view = "grid",
+  -- Layout of the vertical result on screen (abcql.ui.vertical), nil when the buffer shows
+  -- anything else. The grid's geometry above is unset meanwhile
+  vertical = nil,
+  -- The results window's own values of the options a vertical result (or the sticky header)
+  -- changes, as they were when it opened
+  results_win_options = nil,
+
   -- Winbar text for the results window (context of the displayed result), and the arguments it
   -- was built from so switching tabs can rebuild it
   results_winbar = "",
@@ -263,8 +273,9 @@ local TABS_DIVIDER = "  │ "
 
 --- Build the results winbar. Left: the Result/Output tabs, then chips for the status (glyph and
 --- row count), the auto LIMIT and the duration, each filter and the sort, and the history
---- position. Right: where the result came from and the keys hint. When the window is too narrow
---- the datasource goes first, then the duration; the chips stay.
+--- position. Right: the view when it isn't the grid, where the result came from and the keys hint.
+--- When the window is too narrow the view goes first (it shows), then the datasource, then the
+--- duration; the chips stay.
 --- @param opts abcql.UI.DisplayOpts
 --- @param bar abcql.ui.ResultsBar
 --- @param width number|nil Window width (nil: no dropping)
@@ -336,11 +347,14 @@ local function build_results_winbar(opts, bar, width)
   -- Right side, by drop priority
   local label = datasource_label(opts.datasource)
   local items = {
+    -- The grid is the default, so only the vertical view is named
+    view = state.results_view == "vertical" and state.results_tab == "result" and { "☰ vertical", "AbcqlHint" }
+      or nil,
     datasource = label and { label, opts.datasource.highlight or "AbcqlDatasource" } or nil,
     stale = bar.stale,
     note = bar.note,
   }
-  local order = { "datasource", "stale", "note" }
+  local order = { "view", "datasource", "stale", "note" }
   local keys_width = vim.fn.strdisplaywidth("  g? keys ")
   local function right_segments()
     local segs = {}
@@ -358,7 +372,7 @@ local function build_results_winbar(opts, bar, width)
     end
     return segs
   end
-  for _, key in ipairs({ "datasource", "stale", "duration" }) do
+  for _, key in ipairs({ "view", "datasource", "stale", "duration" }) do
     if width and left_width + facts_width() + segments_width(right_segments()) + keys_width > width then
       if key == "duration" then
         show_duration = false
@@ -468,6 +482,24 @@ local function tab_buf(tab)
   return tab == "output" and state.output_buf or state.results_buf
 end
 
+--- Set the results window's options for what it shows: the Output tab and a vertical result wrap,
+--- table rows must not. Called after every buffer swap, since Neovim keeps window options per buffer.
+--- @param win number
+local function apply_results_win_options(win)
+  local output = state.results_tab == "output"
+  local options = vim.tbl_extend("force", state.results_win_options or {}, { wrap = output })
+  if not output then
+    -- The sticky header covers the first line, so keep the cursor off it
+    options.scrolloff = math.max(options.scrolloff or 0, 1)
+    if state.vertical then
+      options = vim.tbl_extend("force", options, require("abcql.ui.vertical").win_options(state.vertical))
+    end
+  end
+  for name, value in pairs(options) do
+    vim.wo[win][name] = value
+  end
+end
+
 --- Show a tab in the results window (remembered while the window is hidden)
 --- @param tab "result"|"output"
 local function show_results_tab(tab)
@@ -479,6 +511,7 @@ local function show_results_tab(tab)
       vim.api.nvim_win_set_buf(win, buf)
       vim.wo[win].winfixbuf = true
     end
+    apply_results_win_options(win)
     if tab == "output" then
       require("abcql.ui.sticky_header").hide()
       if state.output_focus then
@@ -490,8 +523,6 @@ local function show_results_tab(tab)
         state.output_focus = nil
       end
     end
-    -- The query reads better wrapped; table rows must not wrap
-    vim.wo[win].wrap = tab == "output"
   end
   rebuild_results_winbar()
 end
@@ -541,10 +572,35 @@ local function visible_row_count()
   return #(state.visible_rows or {})
 end
 
+--- Row (index into visible_rows) and column at a position of the results buffer, in either view.
+--- Each is nil where there is none: no row on the header, no column in the gutter or on a record line
+--- @param line number 1-based
+--- @param col number 0-indexed byte position
+--- @return number|nil index
+--- @return number|nil col_idx
+local function cell_at(line, col)
+  if state.vertical then
+    -- A whole line belongs to its field, so the cursor may be on the name too
+    return require("abcql.ui.vertical").locate(state.vertical, line)
+  end
+  if not state.table_top_line then
+    return nil, nil
+  end
+  local index = line - (state.table_top_line + table_layout().data_offset) + 1
+  if index < 1 or index > visible_row_count() then
+    return nil, column_at_byte(col)
+  end
+  return index, column_at_byte(col)
+end
+
 --- Column under the cursor on any line of the table (header and border lines included)
 --- @return number|nil
 local function column_at_cursor()
   local results = state.current_results
+  if state.vertical then
+    local _, col_idx = cell_at(vim.api.nvim_win_get_cursor(0)[1], 0)
+    return col_idx
+  end
   if not results or not results.headers or #results.headers == 0 or not state.table_top_line then
     return nil
   end
@@ -565,33 +621,17 @@ end
 --- @return { row_idx: number, col_idx: number, header: string, value: any }|nil Cell info or nil if not on a data cell; row_idx indexes results.rows
 local function get_cell_at_cursor()
   local results = state.current_results
-  local widths = state.current_widths
-
-  if not results or not widths or not results.headers or #results.headers == 0 or not state.table_top_line then
+  if not results or not results.headers or #results.headers == 0 then
     return nil
   end
 
   local cursor = vim.api.nvim_win_get_cursor(0)
-  local line_num = cursor[1] -- 1-indexed
-  local col = cursor[2] -- 0-indexed byte position
-
-  local data_start_line = state.table_top_line + table_layout().data_offset
-  local data_end_line = data_start_line + visible_row_count() - 1
-
-  if line_num < data_start_line or line_num > data_end_line then
-    return nil -- Not on a data row
-  end
-
-  local row_idx = state.visible_rows[line_num - data_start_line + 1]
-  local row = row_idx and results.rows[row_idx]
-  if not row then
+  local index, col_idx = cell_at(cursor[1], cursor[2])
+  if not index or not col_idx then
     return nil
   end
-
-  local col_idx = column_at_byte(col)
-  if not col_idx then
-    return nil
-  end
+  local row_idx = state.visible_rows[index]
+  local row = results.rows[row_idx]
 
   return {
     row_idx = row_idx,
@@ -763,9 +803,69 @@ local function yank(scope)
   require("abcql.export").export_current(nil, { clipboard = true, scope = scope })
 end
 
+--- Move the cursor to the next/previous field of a vertical result (wrapping across records). From
+--- a record line that is the record's first field, or the previous record's last one
+--- @param direction 1|-1
+local function move_field(direction)
+  local Vertical = require("abcql.ui.vertical")
+  local layout = state.vertical
+  local record, field = Vertical.locate(layout, vim.api.nvim_win_get_cursor(0)[1])
+  if not record then
+    return
+  end
+  local total = layout.records * layout.fields
+  -- 0-based position among all fields; a record line sits just before its first field
+  local position = (record - 1) * layout.fields + (field or 0) - 1
+  if not field and direction < 0 then
+    position = position + 1
+  end
+  position = (position + direction) % total
+  record, field = math.floor(position / layout.fields) + 1, position % layout.fields + 1
+  vim.api.nvim_win_set_cursor(0, { Vertical.line_of(layout, record, field), Vertical.value_start(layout, field) })
+end
+
+--- Move the cursor to the same column of the next/previous row (count times, stopping at the first
+--- and last row): what j/k do in the grid, over a whole record in the vertical view
+--- @param direction 1|-1
+local function move_record(direction)
+  local count = visible_row_count()
+  if count == 0 then
+    return
+  end
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local index, col_idx = cell_at(cursor[1], cursor[2])
+  if state.vertical then
+    if not index then
+      return
+    end
+    local Vertical = require("abcql.ui.vertical")
+    local record = math.max(1, math.min(index + direction * vim.v.count1, count))
+    local col = math.min(cursor[2], Vertical.value_start(state.vertical, col_idx))
+    vim.api.nvim_win_set_cursor(0, { Vertical.line_of(state.vertical, record, col_idx), col })
+    return
+  end
+  if not state.table_top_line then
+    return
+  end
+  local data_start_line = state.table_top_line + table_layout().data_offset
+  -- The header counts as the row before the first one, the bottom border as the one after the last
+  local row = math.max(0, math.min(cursor[1] - data_start_line + 1, count + 1))
+  local target = row + direction * vim.v.count1
+  if (row == 0 and direction < 0) or (row > count and direction > 0) then
+    return
+  end
+  local line = data_start_line + math.max(1, math.min(target, count)) - 1
+  local col = vim.fn.virtcol2col(0, line, vim.fn.virtcol(".")) - 1
+  vim.api.nvim_win_set_cursor(0, { line, math.max(col, 0) })
+end
+
 --- Move the cursor to the next/previous cell (wrapping across rows)
 --- @param direction 1|-1
 local function move_cell(direction)
+  if state.vertical then
+    move_field(direction)
+    return
+  end
   local results = state.current_results
   if not results or not state.table_top_line or not state.current_widths or #state.current_widths == 0 then
     return
@@ -978,6 +1078,18 @@ local function clear_view()
   UI.refresh_view()
 end
 
+--- Switch between the grid and the vertical view, keeping the cursor on the same record and column.
+--- Without a table on screen (an error, a write) it still sets how the next one is drawn
+local function toggle_results_view()
+  state.results_view = state.results_view == "vertical" and "grid" or "vertical"
+  local results = state.current_results
+  if results and results.headers and #results.headers > 0 then
+    UI.refresh_view()
+  else
+    rebuild_results_winbar()
+  end
+end
+
 --- Jump to the statement the shown result came from (for an error, to where it points) in the
 --- editor window
 local function go_to_statement()
@@ -1020,6 +1132,12 @@ local RESULTS_KEYMAPS = {
     },
   },
   {
+    title = "View",
+    maps = {
+      { { "x" }, toggle_results_view, "switch between the grid and vertical records (one line per field)" },
+    },
+  },
+  {
     title = "Cells",
     maps = {
       { { "K", "<CR>" }, show_cell_popup, "show full cell content and the row a foreign key references (y yanks it)" },
@@ -1057,6 +1175,20 @@ local RESULTS_KEYMAPS = {
           move_cell(-1)
         end,
         "previous cell",
+      },
+      {
+        { "]r" },
+        function()
+          move_record(1)
+        end,
+        "same column in the next row or record",
+      },
+      {
+        { "[r" },
+        function()
+          move_record(-1)
+        end,
+        "same column in the previous row or record",
       },
       { { "gf" }, follow_foreign_key, "follow foreign key (<C-o> goes back)" },
     },
@@ -1480,7 +1612,12 @@ end
 
 --- Sync the sticky header float with the results window's scroll position
 local function update_sticky_header()
-  local show = state.results_tab == "result" and state.results_visible and state.table_top_line
+  local on_result = state.results_tab == "result" and state.results_visible
+  if on_result and state.vertical then
+    require("abcql.ui.sticky_header").update_record(state.results_win, state.vertical)
+    return
+  end
+  local show = on_result and state.table_top_line
   require("abcql.ui.sticky_header").update(
     show and state.results_win or nil,
     show and state.table_top_line + table_layout().header_offset or nil
@@ -1497,6 +1634,11 @@ local function watch_results_window()
       for _, win in ipairs(vim.v.event.windows or {}) do
         if win == state.results_win then
           rebuild_results_winbar()
+          -- Drawn as long as the screen was wide: only a larger terminal can outgrow it
+          local vertical = state.results_tab == "result" and state.vertical
+          if vertical and vim.api.nvim_win_get_width(win) > vertical.rule_width then
+            UI.refresh_view()
+          end
         elseif win == state.datasource_tree_win then
           UI.refresh_tree()
         end
@@ -1553,9 +1695,14 @@ local function open_results_window()
   vim.api.nvim_set_current_win(state.editor_win)
   vim.cmd("rightbelow split")
   state.results_win = vim.api.nvim_get_current_win()
+  -- The split has the editor window's options, i.e. the user's
+  state.results_win_options = {}
+  for _, name in ipairs({ "linebreak", "breakindent", "breakindentopt", "showbreak", "scrolloff" }) do
+    state.results_win_options[name] = vim.wo[state.results_win][name]
+  end
   vim.api.nvim_win_set_buf(state.results_win, tab_buf(state.results_tab))
   apply_panel_win_options(state.results_win, { sidescroll = true })
-  vim.wo[state.results_win].wrap = state.results_tab == "output"
+  apply_results_win_options(state.results_win)
   vim.api.nvim_win_set_height(state.results_win, results_height())
   vim.wo[state.results_win].winfixbuf = true
   vim.wo[state.results_win].winbar = state.results_winbar
@@ -1815,6 +1962,8 @@ function UI.close()
   state.current_results = nil
   state.current_widths = nil
   state.table_top_line = nil
+  state.results_view = "grid"
+  state.vertical = nil
   state.results_winbar = ""
   state.winbar_args = nil
 end
@@ -2297,9 +2446,96 @@ local function render_write(buf, results, opts)
   })
 end
 
---- Render a result (or error string) into the results buffer, through state.current_view for tables.
---- Updates the table geometry (current_widths, table_top_line, visible_rows) but not which result
---- is current.
+--- Lay out a result table as the grid, setting its geometry (current_widths, current_layout,
+--- table_top_line)
+--- @param results QueryResult
+--- @param rows table[] The visible rows
+--- @param marks abcql.ui.HeaderMarks
+--- @param empty_message string Shown in place of the rows when there are none
+--- @return string[] lines
+--- @return string gutter Blank space over the row numbers
+--- @return fun(buf: number) highlight Highlights the lines once they are in the buffer
+local function grid_table(results, rows, marks, empty_message)
+  local format = require("abcql.ui.format")
+  local all_rows = results.rows or {}
+  -- The sort indicator is part of the header text, so the widths account for it
+  local header_labels = require("abcql.ui.view").header_labels(results.headers, state.current_view)
+  -- Widths come from every loaded row, so the layout doesn't jump while filtering
+  local widths = format.calculate_column_widths(header_labels, all_rows, ui_config().cell_max_width)
+
+  local layout = format.layout(ui_config().table_style)
+  if ui_config().row_numbers then
+    -- As wide as the loaded row count, so filtering doesn't shift the columns
+    layout = format.with_gutter(layout, #tostring(math.max(#all_rows, 1)))
+  end
+  local aligns = numeric_alignment(all_rows, #widths)
+
+  -- Store geometry for cell detection (used by the K popup and cell motions)
+  state.current_widths = widths
+  state.current_layout = layout
+  state.table_top_line = 1
+
+  local lines = {}
+  local gutter = format.gutter_blank(layout)
+  if layout.boxed then
+    table.insert(lines, gutter .. format.create_top_border(widths))
+  end
+  table.insert(lines, format.format_row(header_labels, widths, layout, aligns))
+  table.insert(lines, format.create_header_rule(widths, layout))
+
+  if #rows == 0 then
+    if layout.boxed then
+      local inner_width = format.table_width(widths, layout) - #gutter - 2
+      table.insert(
+        lines,
+        gutter .. format.border.vertical .. format.pad_right(empty_message, inner_width) .. format.border.vertical
+      )
+    else
+      table.insert(lines, empty_message)
+    end
+  else
+    for i, row in ipairs(rows) do
+      table.insert(lines, format.format_row(row, widths, layout, aligns, i))
+    end
+  end
+  if layout.boxed then
+    table.insert(lines, gutter .. format.create_bottom_border(widths))
+  end
+
+  return lines,
+    gutter,
+    function(buf)
+      local shown = { headers = header_labels, rows = rows }
+      require("abcql.ui.highlights").apply_highlights(buf, shown, state.table_top_line - 1, widths, layout, marks)
+    end
+end
+
+--- Lay out a result table as vertical records, setting state.vertical. Same contract as grid_table
+--- @param results QueryResult
+--- @param rows table[]
+--- @param marks abcql.ui.HeaderMarks
+--- @param empty_message string
+--- @return string[] lines
+--- @return string gutter
+--- @return fun(buf: number) highlight
+local function vertical_table(results, rows, marks, empty_message)
+  local Vertical = require("abcql.ui.vertical")
+  local names = Vertical.short_names(results.headers)
+  local labels = require("abcql.ui.view").header_labels(names, state.current_view)
+  local layout = Vertical.layout(labels, #rows, #(results.rows or {}))
+  state.vertical = layout
+
+  local lines = #rows > 0 and Vertical.lines(layout, rows) or { empty_message }
+  return lines,
+    string.rep(" ", layout.gutter),
+    function(buf)
+      Vertical.highlight(buf, layout, lines, rows, marks)
+    end
+end
+
+--- Render a result (or error string) into the results buffer, through state.current_view for tables
+--- and in the view chosen by state.results_view. Updates the table geometry (current_widths,
+--- table_top_line or vertical, and visible_rows) but not which result is current.
 --- @param buf number
 --- @param results QueryResult|string
 --- @param opts abcql.UI.DisplayOpts
@@ -2309,16 +2545,18 @@ local function render(buf, results, opts, keep_position)
   local highlights = require("abcql.ui.highlights")
   highlights.clear(buf)
 
-  local lines = {}
-
   vim.api.nvim_buf_clear_namespace(buf, STALE_NS, 0, -1)
   state.error_spot = nil
   state.table_top_line = nil
   state.current_layout = nil
+  state.current_widths = nil
+  state.vertical = nil
   state.visible_rows = nil
   require("abcql.ui.sticky_header").hide()
-  if type(results) ~= "table" then
-    state.current_widths = nil
+  local win = state.results_win
+  local has_win = win ~= nil and vim.api.nvim_win_is_valid(win)
+  if has_win then
+    apply_results_win_options(win)
   end
 
   -- Handle error messages (when results is a string)
@@ -2356,53 +2594,15 @@ local function render(buf, results, opts, keep_position)
   local view = state.current_view
   local visible = View.compute(results, view)
   local rows = View.rows(results, visible)
-  -- The sort indicator is part of the header text, so the widths account for it
-  local header_labels = View.header_labels(results.headers, view)
-  local marks = View.header_marks(view)
-  -- Widths come from every loaded row, so the layout doesn't jump while filtering
-  local widths = format.calculate_column_widths(header_labels, all_rows, ui_config().cell_max_width)
-
-  local layout = format.layout(ui_config().table_style)
-  if ui_config().row_numbers then
-    -- As wide as the loaded row count, so filtering doesn't shift the columns
-    layout = format.with_gutter(layout, #tostring(math.max(#all_rows, 1)))
+  local message = #all_rows == 0 and " No rows returned" or " No rows match the filter"
+  if results.rows_omitted then
+    message = " Rows not saved in history"
   end
-  local aligns = numeric_alignment(all_rows, #widths)
-
-  -- Store geometry for cell detection (used by the K popup and cell motions)
-  state.current_widths = widths
-  state.current_layout = layout
-  state.table_top_line = #lines + 1
   state.visible_rows = visible
-
-  local gutter = format.gutter_blank(layout)
-  if layout.boxed then
-    table.insert(lines, gutter .. format.create_top_border(widths))
-  end
-  table.insert(lines, format.format_row(header_labels, widths, layout, aligns))
-  table.insert(lines, format.create_header_rule(widths, layout))
-
-  if #rows == 0 then
-    local message = #all_rows == 0 and " No rows returned" or " No rows match the filter"
-    if results.rows_omitted then
-      message = " Rows not saved in history"
-    end
-    if layout.boxed then
-      local inner_width = format.table_width(widths, layout) - #gutter - 2
-      table.insert(
-        lines,
-        gutter .. format.border.vertical .. format.pad_right(message, inner_width) .. format.border.vertical
-      )
-    else
-      table.insert(lines, message)
-    end
-  else
-    for i, row in ipairs(rows) do
-      table.insert(lines, format.format_row(row, widths, layout, aligns, i))
-    end
-  end
-  if layout.boxed then
-    table.insert(lines, gutter .. format.create_bottom_border(widths))
+  local draw = state.results_view == "vertical" and vertical_table or grid_table
+  local lines, gutter, highlight = draw(results, rows, View.header_marks(view), message)
+  if state.vertical and has_win then
+    apply_results_win_options(win)
   end
 
   -- Status chip: "1,000 rows", or "12/1,000" when a filter hides rows
@@ -2442,8 +2642,7 @@ local function render(buf, results, opts, keep_position)
   update_sticky_header()
 
   -- Apply syntax highlighting
-  local top = state.table_top_line - 1
-  highlights.apply_highlights(buf, { headers = header_labels, rows = rows }, top, widths, layout, marks)
+  highlight(buf)
   -- The space under a filtered table says how many rows the filter hides, and how to undo it
   local hidden = #all_rows - #rows
   if filtered and hidden > 0 then
@@ -2531,8 +2730,56 @@ function UI.refresh_write()
   end
 end
 
---- Re-render the displayed result after its view (sort/filter) changed, keeping the cursor on
---- the same line and column
+--- Put the cursor back after a re-render. The grid keeps the cursor's line. A vertical result keeps
+--- its record and field (their lines move when the field names change width or the view does), and so
+--- does a switch between the two views.
+--- @param win number
+--- @param saved table winsaveview() before the re-render
+--- @param was_vertical boolean
+--- @param index number|nil Row (index into visible_rows) the cursor was on
+--- @param col_idx number|nil Column it was on
+local function restore_cursor(win, saved, was_vertical, index, col_idx)
+  local last = vim.api.nvim_buf_line_count(state.results_buf)
+  local view = { topline = saved.topline, leftcol = saved.leftcol }
+  local line, col = math.min(saved.lnum, last), 0
+
+  if state.vertical then
+    local Vertical = require("abcql.ui.vertical")
+    local records = state.vertical.records
+    if records == 0 then
+      line, view = 1, { topline = 1 }
+    else
+      local record = math.max(1, math.min(index or 1, records))
+      if not was_vertical then
+        -- From the gutter or the header: a field, since a cursor on the record line would scroll the
+        -- line above it into view
+        col_idx = col_idx or 1
+      end
+      line, col = Vertical.line_of(state.vertical, record, col_idx), Vertical.value_start(state.vertical, col_idx)
+      local record_line = Vertical.line_of(state.vertical, record)
+      -- Same height on screen, or coming from the grid the whole record from its first line
+      view = { topline = was_vertical and math.max(1, line - (saved.lnum - saved.topline)) or record_line }
+    end
+  else
+    local ranges = cell_byte_ranges()
+    if was_vertical then
+      line = math.min(state.table_top_line + table_layout().data_offset + (index or 1) - 1, last)
+      -- From the top when the row fits there, else centred
+      local height = vim.api.nvim_win_get_height(win)
+      view = { topline = line < height and 1 or line - math.floor(height / 2) }
+      col_idx = col_idx or 1
+    end
+    col = col_idx and ranges[col_idx] and ranges[col_idx].start or 0
+  end
+
+  vim.api.nvim_win_call(win, function()
+    vim.fn.winrestview(view)
+  end)
+  vim.api.nvim_win_set_cursor(win, { line, col })
+end
+
+--- Re-render the displayed result after its view (sort/filter, or grid/vertical) changed, keeping
+--- the cursor in place (see restore_cursor)
 function UI.refresh_view()
   local buf = state.results_buf
   if not state.current_results or not state.current_view or not buf or not vim.api.nvim_buf_is_valid(buf) then
@@ -2540,35 +2787,37 @@ function UI.refresh_view()
   end
   local win = state.results_win
   local has_win = win ~= nil and vim.api.nvim_win_is_valid(win)
-  local saved, col_idx
+  local was_vertical = state.vertical ~= nil
+  local saved, index, col_idx
   if has_win then
     saved = vim.api.nvim_win_call(win, vim.fn.winsaveview)
-    col_idx = column_at_byte(saved.col) -- before re-rendering: uses the old widths
+    index, col_idx = cell_at(saved.lnum, saved.col) -- before re-rendering: uses the old geometry
   end
 
   render(buf, state.current_results, state.display_opts or {}, true)
 
   if has_win then
-    local line = math.min(saved.lnum, vim.api.nvim_buf_line_count(buf))
-    local range = col_idx and cell_byte_ranges()[col_idx]
-    vim.api.nvim_win_call(win, function()
-      vim.fn.winrestview({ topline = saved.topline, leftcol = saved.leftcol })
-    end)
-    vim.api.nvim_win_set_cursor(win, { line, range and range.start or 0 })
+    restore_cursor(win, saved, was_vertical, index, col_idx)
+    -- The scroll position may be the same number of lines as before, which fires no WinScrolled
+    update_sticky_header()
   end
 end
 
 --- The cell the export scopes are taken from: the column under the cursor (any table line) and,
---- on a data row, that row's values. Empty unless the results window is current.
+--- on a data row (any line of a vertical record), that row's values. Empty unless the results window
+--- is current.
 --- @return ExportTarget
 function UI.get_cursor_target()
   if not (state.results_win and vim.api.nvim_get_current_win() == state.results_win) then
     return {}
   end
-  local cell = get_cell_at_cursor()
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local index, col_idx = cell_at(cursor[1], cursor[2])
+  -- A record line has a row but no column
+  local has_row = index and (col_idx or state.vertical)
   return {
     col = column_at_cursor(),
-    row = cell and state.current_results.rows[cell.row_idx] or nil,
+    row = has_row and state.current_results and state.current_results.rows[state.visible_rows[index]] or nil,
   }
 end
 

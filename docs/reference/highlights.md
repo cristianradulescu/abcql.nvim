@@ -12,8 +12,8 @@ vim.api.nvim_set_hl(0, "AbcqlNull", { fg = "#7f849c", italic = true })
 | Group | Default | Used for |
 |---|---|---|
 | `AbcqlResultsNormal` | `NormalFloat` | Background of the results pane. Link it to `Normal` to give it the editor's background |
-| `AbcqlHeader` | bold | Column headers |
-| `AbcqlHeaderSeparator` | `Comment` | The rule under the header |
+| `AbcqlHeader` | bold | Column headers; field names and record numbers of vertical results |
+| `AbcqlHeaderSeparator` | `Comment` | The rule under the header, and on the record lines of vertical results |
 | `AbcqlBorder` | `Comment` | Cell borders (`table_style = "boxed"`), winbar separators |
 | `AbcqlHeaderSorted` | `Function` | The sorted column's header and its ▲ / ▼ |
 | `AbcqlFilterMark` | `DiagnosticWarn` | `≈` in front of a filtered column's header, and in its winbar chip |

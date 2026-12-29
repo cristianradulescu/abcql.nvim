@@ -421,6 +421,12 @@ filter, the sort; `highlights.chip_group` puts a group's colour on `AbcqlChip`'s
 on the right datasource/db • auto LIMIT • duration, dropping the datasource then the duration when
 narrow (`build_results_winbar` gets the width; `WinResized` rebuilds it from `state.winbar_args`).
 The "rows hidden by the filter" hint is a virtual line (extmark), so it doesn't shift `state.table_top_line`.
+Tables are drawn as the grid or vertically (`state.results_view`, toggled with `x`, reset by
+`UI.close`): `render` calls `grid_table` or `vertical_table`; the latter sets `state.vertical`
+(`abcql.ui.vertical`: one buffer line per field plus the record line, mapped by `locate`/`line_of`) and
+leaves the grid geometry (`current_widths`, `table_top_line`) nil. Cell features look up the cursor
+through `cell_at`, which handles both. The results window's wrap/breakindent/scrolloff options are set
+only by `apply_results_win_options`.
 Errors and writes render as rich lines (`render_error`/`render_write`, `set_rich_lines`): an error is
 split by `abcql.db.errors` (`parse`: code/SQLSTATE/message from go-sql-driver's `Error N (S): ...`;
 `locate`: the spot from `near '...' at line N` or a reported name occurring once in the statement)
